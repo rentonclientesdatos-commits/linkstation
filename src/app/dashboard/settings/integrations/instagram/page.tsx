@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
 import { useTenantStore } from "@/store/tenant";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +21,9 @@ import {
   Users,
   RefreshCw,
   Info,
+  Link2,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -37,6 +41,7 @@ const DEFAULT_VERIFY_TOKEN = "linkstation_ig_webhook_2026";
 
 export default function InstagramSettingsPage() {
   const tenantId = useTenantStore((s) => s.tenantId);
+  const searchParams = useSearchParams();
   const [config, setConfig] = useState<InstagramConfig>({
     pageAccessToken: "",
     igAccountId: "",
@@ -51,23 +56,73 @@ export default function InstagramSettingsPage() {
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [showToken, setShowToken] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [showManual, setShowManual] = useState(false);
+  const [oauthEnabled, setOauthEnabled] = useState(false);
 
   const webhookUrl =
     typeof window !== "undefined"
       ? `${window.location.origin}/api/webhooks/instagram`
       : "https://your-domain.com/api/webhooks/instagram";
 
-  // ── Load existing config ───────────────────────────────────────────────────
-  useEffect(() => {
+  // ── Load existing config + check OAuth availability ────────────────────────
+  const loadConfig = useCallback(async () => {
     if (!tenantId) return;
-    fetch(`/api/tenant/instagram-config?tenantId=${tenantId}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (data?.config) setConfig((prev) => ({ ...prev, ...data.config }));
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    try {
+      const r = await fetch(`/api/tenant/instagram-config?tenantId=${tenantId}`);
+      const data = await r.json();
+      if (data?.config) setConfig((prev) => ({ ...prev, ...data.config }));
+    } catch {}
+    // Check if META_APP_ID is set (server exposes via /api/integrations/instagram/check-oauth)
+    try {
+      const r2 = await fetch("/api/integrations/instagram/check-oauth");
+      const d2 = await r2.json();
+      setOauthEnabled(!!d2?.enabled);
+    } catch {
+      setOauthEnabled(false);
+    }
+    setLoading(false);
   }, [tenantId]);
+
+  useEffect(() => {
+    loadConfig();
+  }, [loadConfig]);
+
+  // ── Handle OAuth callback redirects (?success= or ?error=) ────────────────
+  useEffect(() => {
+    const success = searchParams.get("success");
+    const errorParam = searchParams.get("error");
+    const account = searchParams.get("account");
+    const ig = searchParams.get("ig");
+
+    if (success === "oauth_connected") {
+      toast({
+        variant: "success",
+        title: "✅ Instagram conectado con 1-Click",
+        description: account
+          ? `Página "${account}"${ig ? ` → @${ig}` : ""} conectada automáticamente.`
+          : "Instagram conectado correctamente.",
+      });
+      setConfig((prev) => ({ ...prev, connectedAt: new Date().toISOString() }));
+      loadConfig();
+      // Clean URL params
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (errorParam) {
+      const friendlyErrors: Record<string, string> = {
+        no_tenant_selected: "No hay un cliente seleccionado. Elige un cliente activo e intenta de nuevo.",
+        missing_meta_app_id: "No está configurado el META_APP_ID en el servidor. Contacta al administrador.",
+        missing_meta_secret: "Falta el META_APP_SECRET en el servidor. Contacta al administrador.",
+        no_facebook_pages_found: "No se encontraron Páginas de Facebook en tu cuenta. Asegúrate de administrar al menos una Fan Page.",
+        invalid_oauth_state: "Error de seguridad en el estado OAuth. Intenta de nuevo.",
+        oauth_start_failed: "No se pudo iniciar la conexión con Meta. Intenta de nuevo.",
+      };
+      toast({
+        variant: "error",
+        title: "Error al conectar Instagram",
+        description: friendlyErrors[errorParam] || decodeURIComponent(errorParam),
+      });
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, [searchParams, loadConfig]);
 
   // ── Save config ────────────────────────────────────────────────────────────
   async function handleSave(e: React.FormEvent) {
@@ -187,144 +242,244 @@ export default function InstagramSettingsPage() {
         />
       </div>
 
-      {/* Main Form */}
-      <form
-        onSubmit={handleSave}
-        className="bg-card border-border space-y-6 rounded-2xl border p-6"
-      >
-        <h2 className="text-base font-semibold">Credenciales de Meta / Instagram</h2>
+      {/* ── 1-Click OAuth Connection ─────────────────────────────────────── */}
+      <div className="bg-card border-border rounded-2xl border p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-purple-500 via-pink-500 to-orange-400">
+            <Link2 className="h-4 w-4 text-white" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold">Conexión rápida (1-Click)</h2>
+            <p className="text-muted-foreground text-xs">
+              Conecta tu cuenta directamente con Facebook. No necesitas tokens ni IDs manuales.
+            </p>
+          </div>
+        </div>
 
-        {/* Page Access Token */}
-        <div className="space-y-2">
-          <Label htmlFor="pageAccessToken">
-            Page Access Token <span className="text-destructive">*</span>
-          </Label>
-          <div className="flex gap-2">
-            <div className="relative flex-1">
-              <Input
-                id="pageAccessToken"
-                type={showToken ? "text" : "password"}
-                placeholder="EAAxxxxxx..."
-                value={config.pageAccessToken}
-                onChange={(e) => setConfig((p) => ({ ...p, pageAccessToken: e.target.value }))}
-                className="pr-10 font-mono text-xs"
-                required
-              />
+        {oauthEnabled ? (
+          <div className="space-y-3">
+            <a href={`/api/integrations/instagram/auth${tenantId ? `?tenantId=${tenantId}` : ""}`}>
               <button
                 type="button"
-                onClick={() => setShowToken(!showToken)}
-                className="text-muted-foreground absolute top-1/2 right-3 -translate-y-1/2"
+                className={cn(
+                  "flex w-full items-center justify-center gap-3 rounded-xl px-5 py-3.5 text-sm font-semibold text-white transition-all duration-200",
+                  config.connectedAt
+                    ? "bg-gradient-to-r from-emerald-500 to-teal-500 shadow-md shadow-emerald-500/20 hover:shadow-lg hover:shadow-emerald-500/30"
+                    : "bg-gradient-to-r from-purple-600 via-pink-600 to-orange-500 shadow-md shadow-pink-500/20 hover:shadow-lg hover:shadow-pink-500/30"
+                )}
               >
-                {showToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                <Instagram className="h-5 w-5" />
+                {config.connectedAt ? "Reconectar con Facebook / Instagram" : "Conectar con Facebook / Instagram"}
               </button>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleTest}
-              disabled={testing || !config.pageAccessToken}
-              className="shrink-0"
-            >
-              {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
-              <span className="ml-1.5">Probar</span>
-            </Button>
-          </div>
-          {testResult && (
-            <div
-              className={cn(
-                "flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium",
-                testResult.ok
-                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                  : "bg-destructive/10 text-destructive"
-              )}
-            >
-              {testResult.ok ? (
-                <CheckCircle className="h-3.5 w-3.5 shrink-0" />
-              ) : (
-                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-              )}
-              {testResult.message}
-            </div>
-          )}
-          <p className="text-muted-foreground text-xs">
-            Token de larga duración (60 días) de tu Página de Facebook conectada a Instagram.{" "}
-            <a
-              href="https://developers.facebook.com/tools/explorer/"
-              target="_blank"
-              rel="noreferrer"
-              className="text-primary inline-flex items-center gap-1 underline underline-offset-2"
-            >
-              Obtener en Graph Explorer <ExternalLink className="h-3 w-3" />
             </a>
-          </p>
-          <div className="bg-muted/40 border-border/50 text-muted-foreground space-y-1 rounded-lg border p-2.5 text-xs">
-            <p className="text-foreground flex items-center gap-1.5 font-medium">
-              <Info className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-              ¿Error (#100) instagram_business_account?
+
+            {config.connectedAt && (
+              <div className="bg-emerald-500/8 border border-emerald-500/20 rounded-xl px-4 py-3 text-xs flex items-center gap-2">
+                <CheckCircle className="h-4 w-4 text-emerald-500 shrink-0" />
+                <span className="text-emerald-700 dark:text-emerald-400">
+                  <strong>Instagram activo.</strong>
+                  {config.igAccountId && (
+                    <> ID: <code className="font-mono bg-emerald-500/10 px-1 rounded">{config.igAccountId}</code></>
+                  )}
+                  {config.pageId && (
+                    <> · Página: <code className="font-mono bg-emerald-500/10 px-1 rounded">{config.pageId}</code></>
+                  )}
+                </span>
+              </div>
+            )}
+
+            <p className="text-muted-foreground text-[11px] leading-relaxed">
+              Al hacer clic se abrirá el diálogo oficial de Facebook. Selecciona tu cuenta y la Página conectada a Instagram.
+              El token de larga duración (60 días), el Page ID y el Instagram Account ID se guardan automáticamente.
             </p>
-            <p className="text-[11px] leading-relaxed">
-              Ocurre cuando la Fan Page de Facebook seleccionada no tiene enlazada una cuenta de Instagram Profesional en{" "}
+          </div>
+        ) : (
+          <div className="bg-amber-500/8 border border-amber-500/20 rounded-xl px-4 py-3 space-y-1.5">
+            <p className="text-amber-700 dark:text-amber-400 text-xs font-medium flex items-center gap-1.5">
+              <Info className="h-3.5 w-3.5 shrink-0" />
+              Conexión 1-Click no configurada en este servidor
+            </p>
+            <p className="text-muted-foreground text-[11px] leading-relaxed">
+              Para activar el botón, agrega en <code className="bg-muted px-1 rounded">.env.local</code> (y en Easypanel/Dokploy):
+              <br />
+              <code className="text-primary font-mono">META_APP_ID=&lt;tu_app_id&gt;</code>
+              <br />
+              <code className="text-primary font-mono">META_APP_SECRET=&lt;tu_app_secret&gt;</code>
+              <br />
+              Obtén estos valores en{" "}
               <a
-                href="https://business.facebook.com/settings/instagram-account-v2s"
+                href="https://developers.facebook.com/apps"
                 target="_blank"
                 rel="noreferrer"
-                className="text-primary underline underline-offset-2"
+                className="text-primary underline underline-offset-2 inline-flex items-center gap-0.5"
               >
-                Meta Business Suite (Cuentas vinculadas)
+                developers.facebook.com/apps <ExternalLink className="h-3 w-3" />
               </a>
-              , o el token generado es de usuario personal. Una vez vinculada, el token reconocerá tu Instagram automáticamente.
+              . Usa el formulario manual de abajo mientras tanto.
             </p>
           </div>
-        </div>
+        )}
+      </div>
 
-        {/* IG Account ID + Page ID */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="igAccountId">
-              Instagram Account ID <span className="text-destructive">*</span>
-            </Label>
-            <Input
-              id="igAccountId"
-              placeholder="17841xxxxxxxxxx"
-              value={config.igAccountId}
-              onChange={(e) => setConfig((p) => ({ ...p, igAccountId: e.target.value }))}
-              className="font-mono text-xs"
-              required
-            />
-            <p className="text-muted-foreground text-xs">
-              ID numérico de tu cuenta de Instagram Business
-            </p>
+      {/* ── Manual Credentials (collapsible) ─────────────────────────────── */}
+      <div className="bg-card border-border rounded-2xl border overflow-hidden">
+        <button
+          type="button"
+          className="flex w-full items-center justify-between px-6 py-4 text-left hover:bg-muted/30 transition-colors"
+          onClick={() => setShowManual((v) => !v)}
+        >
+          <div className="flex items-center gap-2">
+            <Zap className="h-4 w-4 text-muted-foreground" />
+            <span className="text-sm font-semibold">Configuración manual (token)</span>
+            {config.pageAccessToken && (
+              <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 rounded-full px-2 py-0.5">
+                Configurado
+              </span>
+            )}
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="pageId">Facebook Page ID</Label>
-            <Input
-              id="pageId"
-              placeholder="123456789"
-              value={config.pageId}
-              onChange={(e) => setConfig((p) => ({ ...p, pageId: e.target.value }))}
-              className="font-mono text-xs"
-            />
-            <p className="text-muted-foreground text-xs">
-              Requerido para Lead Ads. Se obtiene con "Probar token".
-            </p>
-          </div>
-        </div>
-
-        <Button type="submit" disabled={saving} className="w-full">
-          {saving ? (
-            <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              Guardando...
-            </>
+          {showManual ? (
+            <ChevronUp className="h-4 w-4 text-muted-foreground" />
           ) : (
-            <>
-              <CheckCircle className="mr-2 h-4 w-4" />
-              Guardar configuración
-            </>
+            <ChevronDown className="h-4 w-4 text-muted-foreground" />
           )}
-        </Button>
-      </form>
+        </button>
+
+        {showManual && (
+          <form onSubmit={handleSave} className="border-t border-border px-6 py-5 space-y-5">
+            <p className="text-muted-foreground text-xs">
+              Alternativa si no puedes usar la conexión 1-Click. Genera un token en{" "}
+              <a
+                href="https://developers.facebook.com/tools/explorer/"
+                target="_blank"
+                rel="noreferrer"
+                className="text-primary inline-flex items-center gap-1 underline underline-offset-2"
+              >
+                Graph API Explorer <ExternalLink className="h-3 w-3" />
+              </a>
+            </p>
+
+            {/* Page Access Token */}
+            <div className="space-y-2">
+              <Label htmlFor="pageAccessToken">
+                Page Access Token <span className="text-destructive">*</span>
+              </Label>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <Input
+                    id="pageAccessToken"
+                    type={showToken ? "text" : "password"}
+                    placeholder="EAAxxxxxx..."
+                    value={config.pageAccessToken}
+                    onChange={(e) => setConfig((p) => ({ ...p, pageAccessToken: e.target.value }))}
+                    className="pr-10 font-mono text-xs"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowToken(!showToken)}
+                    className="text-muted-foreground absolute top-1/2 right-3 -translate-y-1/2"
+                  >
+                    {showToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleTest}
+                  disabled={testing || !config.pageAccessToken}
+                  className="shrink-0"
+                >
+                  {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
+                  <span className="ml-1.5">Probar</span>
+                </Button>
+              </div>
+              {testResult && (
+                <div
+                  className={cn(
+                    "flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium",
+                    testResult.ok
+                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                      : "bg-destructive/10 text-destructive"
+                  )}
+                >
+                  {testResult.ok ? (
+                    <CheckCircle className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  {testResult.message}
+                </div>
+              )}
+              <div className="bg-muted/40 border-border/50 text-muted-foreground space-y-1 rounded-lg border p-2.5 text-xs">
+                <p className="text-foreground flex items-center gap-1.5 font-medium">
+                  <Info className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                  ¿Error (#100) instagram_business_account?
+                </p>
+                <p className="text-[11px] leading-relaxed">
+                  Ocurre cuando la Fan Page de Facebook seleccionada no tiene enlazada una cuenta de Instagram Profesional en{" "}
+                  <a
+                    href="https://business.facebook.com/settings/instagram-account-v2s"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-primary underline underline-offset-2"
+                  >
+                    Meta Business Suite (Cuentas vinculadas)
+                  </a>
+                  , o el token generado es de usuario personal.
+                </p>
+              </div>
+            </div>
+
+            {/* IG Account ID + Page ID */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="igAccountId">
+                  Instagram Account ID <span className="text-destructive">*</span>
+                </Label>
+                <Input
+                  id="igAccountId"
+                  placeholder="17841xxxxxxxxxx"
+                  value={config.igAccountId}
+                  onChange={(e) => setConfig((p) => ({ ...p, igAccountId: e.target.value }))}
+                  className="font-mono text-xs"
+                  required
+                />
+                <p className="text-muted-foreground text-xs">
+                  ID numérico de tu cuenta de Instagram Business
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="pageId">Facebook Page ID</Label>
+                <Input
+                  id="pageId"
+                  placeholder="123456789"
+                  value={config.pageId}
+                  onChange={(e) => setConfig((p) => ({ ...p, pageId: e.target.value }))}
+                  className="font-mono text-xs"
+                />
+                <p className="text-muted-foreground text-xs">
+                  Requerido para Lead Ads. Se obtiene con &quot;Probar token&quot;.
+                </p>
+              </div>
+            </div>
+
+            <Button type="submit" disabled={saving} className="w-full">
+              {saving ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Guardando...
+                </>
+              ) : (
+                <>
+                  <CheckCircle className="mr-2 h-4 w-4" />
+                  Guardar configuración
+                </>
+              )}
+            </Button>
+          </form>
+        )}
+      </div>
 
       {/* Webhook Setup Guide */}
       <div className="bg-card border-border space-y-5 rounded-2xl border p-6">
