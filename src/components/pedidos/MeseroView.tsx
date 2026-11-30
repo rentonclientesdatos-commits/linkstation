@@ -116,13 +116,13 @@ export const MeseroView: React.FC<MeseroViewProps> = ({
   // Handle order saving from MeseroOrderSheet
   const handleSaveOrder = (
     updatedRes: Reservation,
-    newTableStatus: TableStatus,
-    newOrderStatus: OrderStatus
+    _newTableStatus: TableStatus,
+    _newOrderStatus: OrderStatus
   ) => {
+    // onSaveReservation ya actualiza el estado de la mesa a updatedRes.status,
+    // vincula currentReservationId = updatedRes.id y persiste atómicamente mesas y reservas.
+    // No se debe llamar onUpdateStatus adicionalmente para evitar sobreescribir el ID de la comanda.
     onSaveReservation(updatedRes);
-    if (activeTable) {
-      onUpdateStatus(activeTable.id, newTableStatus);
-    }
   };
 
   // Auto-apertura inteligente: decide el tab inicial según el estado de la mesa

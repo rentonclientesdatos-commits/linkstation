@@ -922,13 +922,15 @@ export const MeseroOrderSheet: React.FC<MeseroOrderSheetProps> = ({
           >
             <Send className="h-4 w-4" />
             <span>
-              {orderStatus === "servido"
+              {items.length === 0
+                ? "Selecciona productos para enviar a cocina"
+                : orderStatus === "servido"
                 ? "Actualizar Pedido · Servido ✓"
                 : orderStatus === "pagado"
                 ? "Actualizar Pedido · Pagado ✓"
                 : orderStatus === "en_preparacion"
                 ? "Actualizar Pedido · A Cocina"
-                : "Actualizar Pedido"}
+                : "Enviar Comanda a Cocina & Barra"}
             </span>
           </button>
         </div>

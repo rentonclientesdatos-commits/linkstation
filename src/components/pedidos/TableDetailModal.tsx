@@ -160,27 +160,73 @@ export const TableDetailModal: React.FC<TableDetailModalProps> = ({
     }
 
     setItems(updated);
-    if (reservation) {
-      onSaveReservation({
-        ...reservation,
-        orderStatus,
-        items: updated,
-        totalAmount: calculateTotal(updated),
-      });
-    }
+
+    const activeRes: Reservation = reservation || {
+      id: `res-${Math.floor(100000 + Math.random() * 900000)}`,
+      tableId: table.id,
+      tableNumber: table.number,
+      customer: { name: `Mesa ${table.number} (Salón)`, phone: "" },
+      dateTime: new Date().toISOString(),
+      guestsCount: table.capacity || 2,
+      status: "ocupada",
+      orderStatus: "en_preparacion",
+      iaSummary: {
+        channel: "manual",
+        summary: `Comanda en Mesa ${table.number}`,
+        keyTopics: ["Pedido en Mesa"],
+        timestamp: new Date().toISOString(),
+        aiAgentName: "Mesero",
+        confidenceScore: 1,
+        guestsCount: table.capacity || 2,
+      },
+      items: updated,
+      totalAmount: calculateTotal(updated),
+      createdVia: "manual",
+    };
+
+    onSaveReservation({
+      ...activeRes,
+      status: "ocupada",
+      orderStatus: activeRes.orderStatus || "en_preparacion",
+      items: updated,
+      totalAmount: calculateTotal(updated),
+    });
   };
 
   const handleRemoveItem = (id: string) => {
     const updated = items.filter((i) => i.id !== id);
     setItems(updated);
-    if (reservation) {
-      onSaveReservation({
-        ...reservation,
-        orderStatus,
-        items: updated,
-        totalAmount: calculateTotal(updated),
-      });
-    }
+
+    const activeRes: Reservation = reservation || {
+      id: `res-${Math.floor(100000 + Math.random() * 900000)}`,
+      tableId: table.id,
+      tableNumber: table.number,
+      customer: { name: `Mesa ${table.number} (Salón)`, phone: "" },
+      dateTime: new Date().toISOString(),
+      guestsCount: table.capacity || 2,
+      status: "ocupada",
+      orderStatus: "en_preparacion",
+      iaSummary: {
+        channel: "manual",
+        summary: `Comanda en Mesa ${table.number}`,
+        keyTopics: ["Pedido en Mesa"],
+        timestamp: new Date().toISOString(),
+        aiAgentName: "Mesero",
+        confidenceScore: 1,
+        guestsCount: table.capacity || 2,
+      },
+      items: updated,
+      totalAmount: calculateTotal(updated),
+      createdVia: "manual",
+    };
+
+    onSaveReservation({
+      ...activeRes,
+      status: "ocupada",
+      orderStatus: activeRes.orderStatus || "en_preparacion",
+      items: updated,
+      totalAmount: calculateTotal(updated),
+    });
   };
 
   const handleStatusChange = (newStatus: TableStatus) => {
