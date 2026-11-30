@@ -105,18 +105,24 @@ export default function InstagramSettingsPage() {
       const res = await fetch("/api/tenant/instagram-config/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pageAccessToken: config.pageAccessToken }),
+        body: JSON.stringify({
+          pageAccessToken: config.pageAccessToken,
+          igAccountId: config.igAccountId,
+          pageId: config.pageId,
+        }),
       });
       const data = await res.json();
       if (data.ok) {
-        setTestResult({ ok: true, message: `Cuenta: ${data.name || data.id} ✅` });
-        if (data.igAccountId && !config.igAccountId) {
-          setConfig((prev) => ({
-            ...prev,
-            igAccountId: data.igAccountId,
-            pageId: data.pageId || "",
-          }));
-        }
+        setTestResult({
+          ok: true,
+          message: `${data.note || `Conectado: ${data.name || data.pageId || "Instagram OK"}`} ✅`,
+        });
+        setConfig((prev) => ({
+          ...prev,
+          igAccountId: data.igAccountId || prev.igAccountId,
+          pageId: data.pageId || prev.pageId,
+          pageAccessToken: data.pageAccessToken || prev.pageAccessToken,
+        }));
       } else {
         setTestResult({ ok: false, message: data.error || "Token inválido" });
       }
@@ -252,6 +258,24 @@ export default function InstagramSettingsPage() {
               Obtener en Graph Explorer <ExternalLink className="h-3 w-3" />
             </a>
           </p>
+          <div className="bg-muted/40 border-border/50 text-muted-foreground space-y-1 rounded-lg border p-2.5 text-xs">
+            <p className="text-foreground flex items-center gap-1.5 font-medium">
+              <Info className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+              ¿Error (#100) instagram_business_account?
+            </p>
+            <p className="text-[11px] leading-relaxed">
+              Ocurre cuando la Fan Page de Facebook seleccionada no tiene enlazada una cuenta de Instagram Profesional en{" "}
+              <a
+                href="https://business.facebook.com/settings/instagram-account-v2s"
+                target="_blank"
+                rel="noreferrer"
+                className="text-primary underline underline-offset-2"
+              >
+                Meta Business Suite (Cuentas vinculadas)
+              </a>
+              , o el token generado es de usuario personal. Una vez vinculada, el token reconocerá tu Instagram automáticamente.
+            </p>
+          </div>
         </div>
 
         {/* IG Account ID + Page ID */}
