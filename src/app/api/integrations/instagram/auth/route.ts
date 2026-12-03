@@ -60,15 +60,13 @@ export async function GET(req: NextRequest) {
     const redirectUri = `${baseUrl}${REDIRECT_PATH}`;
     const state = generateOAuthState(tenantId);
 
-    // Permissions needed for Instagram Messaging and Meta Lead Ads
+    // Permissions needed for Instagram Messaging via Facebook Page
     const scopes = [
       "pages_show_list",
       "pages_read_engagement",
       "pages_manage_metadata",
       "instagram_basic",
       "instagram_manage_messages",
-      "pages_manage_ads",
-      "leads_retrieval",
     ].join(",");
 
     const metaAuthUrl = new URL("https://www.facebook.com/v20.0/dialog/oauth");

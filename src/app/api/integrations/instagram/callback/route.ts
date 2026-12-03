@@ -200,7 +200,7 @@ export async function GET(req: NextRequest) {
         null,
         {
           params: {
-            subscribed_fields: "messages,messaging_postbacks,leadgen",
+            subscribed_fields: "messages,messaging_postbacks",
             access_token: pageAccessToken,
           },
         }
