@@ -166,10 +166,11 @@ export async function getInboxLeads(
         phone = "+" + phone;
       }
 
-      const canalOrigen = ((l as any).canal_origen as string) || null;
+      const metaObj = ((l as unknown as Lead).metadata as any) || {};
       const isIg =
-        canalOrigen?.toLowerCase() === "instagram" ||
-        Boolean((l as unknown as Lead).metadata && ((l as unknown as Lead).metadata as any)?.instagram_igsid);
+        (l.origen || "").toLowerCase().includes("instagram") ||
+        metaObj?.channel === "instagram" ||
+        Boolean(metaObj?.instagram_igsid);
 
       return {
         id: l.id,
@@ -185,8 +186,8 @@ export async function getInboxLeads(
         created_at: l.fecha_creacion || null,
         tipo_lead: l.tipo_lead || "SIN CALIFICAR",
         pais: l.pais || "Identificando...",
-        origen: l.origen || (isIg ? "Instagram DM" : "Manual / CRM"),
-        canal_origen: canalOrigen || (isIg ? "instagram" : "whatsapp"),
+        origen: l.origen || (isIg ? "INSTAGRAM_DM" : "Manual / CRM"),
+        canal_origen: isIg ? "instagram" : "whatsapp",
         campana: l.campana || "General",
         segmentacion:
           (l as LeadRow & { segmentacion?: InboxLead["segmentacion"] }).segmentacion || null,
@@ -331,7 +332,7 @@ export async function sendManualMessage(
   // Sprint 0 tarea 1-21: IDOR fix — filtro tenant_id obligatorio.
   const { data: leadRaw, error: leadError } = await supabase
     .from("lead")
-    .select("telefono, nombre, is_ai_enabled, canal_origen, metadata")
+    .select("telefono, nombre, is_ai_enabled, origen, metadata")
     .eq("id", leadId)
     .eq("tenant_id", tenant.id)
     .single();
@@ -340,7 +341,10 @@ export async function sendManualMessage(
 
   const lead = leadRaw as any;
   const igsid: string | undefined = lead?.metadata?.instagram_igsid;
-  const isInstagram = lead?.canal_origen?.toLowerCase() === "instagram" || Boolean(igsid);
+  const isInstagram =
+    (lead?.origen || "").toLowerCase().includes("instagram") ||
+    lead?.metadata?.channel === "instagram" ||
+    Boolean(igsid);
 
   // 2. Resolve Channel Config & Send Real Message
   const conf = tenant.config as any;

@@ -64,7 +64,8 @@ function getLeadChannel(lead?: Partial<InboxLead> | null): "INSTAGRAM" | "WHATSA
   if (!lead) return "WHATSAPP";
   const canal = (lead.canal_origen || "").toLowerCase();
   const origen = (lead.origen || "").toLowerCase();
-  const hasIgId = Boolean((lead.metadata as Record<string, unknown> | null)?.instagram_igsid);
+  const meta = (lead.metadata as Record<string, unknown> | null) || {};
+  const hasIgId = Boolean(meta.instagram_igsid) || meta.channel === "instagram";
   if (canal === "instagram" || origen.includes("instagram") || hasIgId) {
     return "INSTAGRAM";
   }
@@ -496,8 +497,16 @@ export default function AIAgentInbox() {
             created_at: (newLead.fecha_creacion as string) || null,
             tipo_lead: (newLead.tipo_lead as string) || "SIN CALIFICAR",
             pais: (newLead.pais as string) || resolveCountryFromPhone(phone) || "Identificando...",
-            origen: (newLead.origen as string) || ((newLead.canal_origen as string) === "instagram" ? "Instagram DM" : "WHATSAPP_INBOUND"),
-            canal_origen: (newLead.canal_origen as string) || null,
+            origen:
+              (newLead.origen as string) ||
+              ((newLead.metadata as Record<string, unknown>)?.channel === "instagram"
+                ? "INSTAGRAM_DM"
+                : "WHATSAPP_INBOUND"),
+            canal_origen:
+              (newLead.metadata as Record<string, unknown>)?.channel === "instagram" ||
+              ((newLead.origen as string) || "").toLowerCase().includes("instagram")
+                ? "instagram"
+                : "whatsapp",
             campana: (newLead.campana as string) || "General",
             segmentacion: null,
             metadata: (newLead.metadata as Record<string, unknown>) || {},

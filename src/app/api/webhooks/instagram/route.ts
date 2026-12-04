@@ -69,7 +69,9 @@ export async function POST(req: Request) {
     const rawBody = await req.text();
     const signature = req.headers.get("x-hub-signature-256");
     const appSecret =
-      process.env.INSTAGRAM_APP_SECRET?.trim() || process.env.WHATSAPP_APP_SECRET?.trim();
+      process.env.INSTAGRAM_APP_SECRET?.trim() ||
+      process.env.META_APP_SECRET?.trim() ||
+      process.env.WHATSAPP_APP_SECRET?.trim();
 
     // HMAC validation (same Meta app secret can be shared with WhatsApp)
     const isPlaceholder = !appSecret || appSecret.includes("REPLACE_ME");
@@ -90,36 +92,34 @@ export async function POST(req: Request) {
 
     const objectType: string = body.object;
     const entries = body.entry || [];
+    log.info("Instagram webhook POST received", { objectType, entriesCount: entries.length });
 
-    // ── Instagram DMs ────────────────────────────────────────────────────────
-    if (objectType === "instagram") {
+    // ── Instagram DMs (and Page-routed messaging fallback) ───────────────────
+    if (objectType === "instagram" || objectType === "page") {
       for (const entry of entries) {
-        const igAccountId: string = entry.id;
+        const entryId: string = entry.id;
         const messagingEvents = entry.messaging || [];
 
         for (const messaging of messagingEvents) {
           try {
-            await processIncomingInstagramDM(igAccountId, messaging);
+            await processIncomingInstagramDM(entryId, messaging);
           } catch (err) {
             log.error("Error processing Instagram DM", { err: (err as Error).message });
           }
         }
-      }
-      return NextResponse.json({ success: true });
-    }
 
-    // ── Lead Ads (object: "page") ─────────────────────────────────────────────
-    if (objectType === "page") {
-      for (const entry of entries) {
-        const hasLeadgen = (entry.changes || []).some(
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (c: any) => c.field === "leadgen"
-        );
-        if (hasLeadgen) {
-          try {
-            await processInstagramLeadAd(entry as InstagramLeadWebhookEntry);
-          } catch (err) {
-            log.error("Error processing Lead Ad", { err: (err as Error).message });
+        // Also handle Lead Ads on object: "page"
+        if (objectType === "page") {
+          const hasLeadgen = (entry.changes || []).some(
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (c: any) => c.field === "leadgen"
+          );
+          if (hasLeadgen) {
+            try {
+              await processInstagramLeadAd(entry as InstagramLeadWebhookEntry);
+            } catch (err) {
+              log.error("Error processing Lead Ad", { err: (err as Error).message });
+            }
           }
         }
       }
