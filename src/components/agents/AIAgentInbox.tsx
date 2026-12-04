@@ -23,6 +23,8 @@ import {
   ChevronDown,
   Trash2,
   Save,
+  Instagram,
+  MessageCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -57,6 +59,17 @@ import { LeadProfileModal } from "./LeadProfileModal";
 import type { LucideIcon } from "lucide-react";
 import { resolveCountryFromPhone } from "@/lib/utils/location-client";
 import { getActiveTenantConfig, updateTenantConfig } from "@/lib/actions/tenant";
+
+function getLeadChannel(lead?: Partial<InboxLead> | null): "INSTAGRAM" | "WHATSAPP" {
+  if (!lead) return "WHATSAPP";
+  const canal = (lead.canal_origen || "").toLowerCase();
+  const origen = (lead.origen || "").toLowerCase();
+  const hasIgId = Boolean((lead.metadata as Record<string, unknown> | null)?.instagram_igsid);
+  if (canal === "instagram" || origen.includes("instagram") || hasIgId) {
+    return "INSTAGRAM";
+  }
+  return "WHATSAPP";
+}
 
 export default function AIAgentInbox() {
   // --- Tenant Context ---
@@ -97,6 +110,7 @@ export default function AIAgentInbox() {
   const [isEditingSegments, setIsEditingSegments] = useState(false);
 
   // Filters
+  const [channelFilter, setChannelFilter] = useState<"ALL" | "WHATSAPP" | "INSTAGRAM">("ALL");
   const [segmentFilter, setSegmentFilter] = useState<string | null>(null);
   const [aiFilter, setAiFilter] = useState<boolean | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -482,7 +496,8 @@ export default function AIAgentInbox() {
             created_at: (newLead.fecha_creacion as string) || null,
             tipo_lead: (newLead.tipo_lead as string) || "SIN CALIFICAR",
             pais: (newLead.pais as string) || resolveCountryFromPhone(phone) || "Identificando...",
-            origen: (newLead.origen as string) || "WHATSAPP_INBOUND",
+            origen: (newLead.origen as string) || ((newLead.canal_origen as string) === "instagram" ? "Instagram DM" : "WHATSAPP_INBOUND"),
+            canal_origen: (newLead.canal_origen as string) || null,
             campana: (newLead.campana as string) || "General",
             segmentacion: null,
             metadata: (newLead.metadata as Record<string, unknown>) || {},
@@ -896,7 +911,7 @@ export default function AIAgentInbox() {
           </div>
         </div>
 
-        <div className="border-b border-[rgba(0,229,255,0.08)] bg-[rgba(6,10,25,0.8)] p-4">
+        <div className="space-y-3 border-b border-[rgba(0,229,255,0.08)] bg-[rgba(6,10,25,0.8)] p-4">
           <div className="group relative">
             <Search className="absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-slate-400 transition-colors group-focus-within:text-[#00e5ff]" />
             <input
@@ -905,6 +920,55 @@ export default function AIAgentInbox() {
               onChange={(e) => setSearchQuery(e.target.value)}
               className="h-10 w-full rounded-xl border border-[rgba(0,229,255,0.15)] bg-[rgba(4,8,20,0.8)] pr-4 pl-11 text-[13px] font-medium text-white placeholder-slate-500 transition-all outline-none focus:border-[rgba(0,229,255,0.4)] focus:shadow-[0_0_10px_rgba(0,229,255,0.2)]"
             />
+          </div>
+
+          {/* Channel Filter Buttons */}
+          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/5 bg-[rgba(4,8,20,0.8)] p-1">
+            <button
+              type="button"
+              onClick={() => setChannelFilter("ALL")}
+              className={cn(
+                "flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-bold tracking-wide transition-all",
+                channelFilter === "ALL"
+                  ? "bg-white/10 text-white shadow-sm"
+                  : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
+              )}
+            >
+              <span>Todos</span>
+              <span className="rounded bg-white/10 px-1 text-[9px]">{leads.length}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setChannelFilter("WHATSAPP")}
+              className={cn(
+                "flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-bold tracking-wide transition-all",
+                channelFilter === "WHATSAPP"
+                  ? "border border-emerald-500/30 bg-emerald-500/20 text-emerald-400 shadow-sm"
+                  : "text-slate-400 hover:bg-emerald-500/10 hover:text-emerald-300"
+              )}
+            >
+              <MessageCircle className="h-3 w-3 shrink-0" />
+              <span>WhatsApp</span>
+              <span className="rounded bg-emerald-500/15 px-1 text-[9px]">
+                {leads.filter((l) => getLeadChannel(l) === "WHATSAPP").length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setChannelFilter("INSTAGRAM")}
+              className={cn(
+                "flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-bold tracking-wide transition-all",
+                channelFilter === "INSTAGRAM"
+                  ? "border border-pink-500/30 bg-gradient-to-r from-purple-500/20 via-pink-500/20 to-orange-500/20 text-pink-400 shadow-sm"
+                  : "text-slate-400 hover:bg-pink-500/10 hover:text-pink-300"
+              )}
+            >
+              <Instagram className="h-3 w-3 shrink-0" />
+              <span>Instagram</span>
+              <span className="rounded bg-pink-500/15 px-1 text-[9px]">
+                {leads.filter((l) => getLeadChannel(l) === "INSTAGRAM").length}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -930,6 +994,8 @@ export default function AIAgentInbox() {
           ) : (
             (() => {
               const filtered = leads.filter((lead) => {
+                const matchesChannel =
+                  channelFilter === "ALL" || getLeadChannel(lead) === channelFilter;
                 const matchesSearch =
                   !searchQuery ||
                   (lead.nombre || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -937,7 +1003,7 @@ export default function AIAgentInbox() {
                   (lead.telefono || "").includes(searchQuery);
                 const matchesSegment = !segmentFilter || lead.segmentacion === segmentFilter;
                 const matchesAI = aiFilter === null || lead.is_ai_enabled === aiFilter;
-                return matchesSearch && matchesSegment && matchesAI;
+                return matchesChannel && matchesSearch && matchesSegment && matchesAI;
               });
               if (filtered.length === 0) {
                 return (
@@ -952,6 +1018,7 @@ export default function AIAgentInbox() {
                           size="sm"
                           variant="outline"
                           onClick={() => {
+                            setChannelFilter("ALL");
                             setSearchQuery("");
                             setSegmentFilter(null);
                             setAiFilter(null);
@@ -964,7 +1031,9 @@ export default function AIAgentInbox() {
                   </div>
                 );
               }
-              return filtered.map((lead) => (
+              return filtered.map((lead) => {
+                const isIg = getLeadChannel(lead) === "INSTAGRAM";
+                return (
                 <button
                   key={lead.id}
                   onClick={() => setSelectedLead(lead)}
@@ -991,33 +1060,48 @@ export default function AIAgentInbox() {
                       <User className="text-muted-foreground/20 h-6 w-6" />
                     )}
                     <div
-                      className="border-background absolute right-1 bottom-1 h-2.5 w-2.5 rounded-full border-2 bg-emerald-500"
-                      title="WhatsApp Activo"
-                    />
+                      className={cn(
+                        "border-background absolute right-0.5 bottom-0.5 flex h-4 w-4 items-center justify-center rounded-full border-2",
+                        isIg
+                          ? "bg-gradient-to-br from-purple-500 via-pink-500 to-orange-400"
+                          : "bg-emerald-500"
+                      )}
+                      title={isIg ? "Instagram DM" : "WhatsApp Activo"}
+                    >
+                      {isIg && <Instagram className="h-2.5 w-2.5 text-white" />}
+                    </div>
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <div className="mb-0.5 flex items-center justify-between">
+                    <div className="mb-0.5 flex items-center justify-between gap-2">
                       <p className="text-foreground truncate text-[13px] font-black tracking-tight">
                         {lead.nombre || lead.apellido
                           ? `${lead.nombre || ""} ${lead.apellido || ""}`
                           : lead.telefono || "Sin Nombre"}
                       </p>
-                      <span className="text-muted-foreground text-[9px] font-bold tracking-tighter uppercase">
+                      <span className="text-muted-foreground shrink-0 text-[9px] font-bold tracking-tighter uppercase">
                         {formatTime(lead.last_message_time || undefined)}
                       </span>
                     </div>
-                    <p
-                      className={cn(
-                        "truncate text-[11px] font-medium",
-                        lead.unread_count ? "text-primary font-black" : "text-muted-foreground/60"
+                    <div className="flex items-center gap-1.5">
+                      {isIg && (
+                        <span className="shrink-0 rounded bg-pink-500/15 px-1.5 py-0.5 text-[8px] font-bold tracking-wider text-pink-400 uppercase">
+                          IG
+                        </span>
                       )}
-                    >
-                      {lead.last_message || "Esperando interacciÃ³n..."}
-                    </p>
+                      <p
+                        className={cn(
+                          "truncate text-[11px] font-medium",
+                          lead.unread_count ? "text-primary font-black" : "text-muted-foreground/60"
+                        )}
+                      >
+                        {lead.last_message || "Esperando interacciÃ³n..."}
+                      </p>
+                    </div>
                   </div>
                 </button>
-              ));
+              );
+              });
             })()
           )}
         </div>
@@ -1075,14 +1159,27 @@ export default function AIAgentInbox() {
                   </div>
                   <div className="text-muted-foreground/60 flex items-center gap-2">
                     <span className="truncate text-[9px] font-bold tracking-wider">
-                      {selectedLead.telefono}
+                      {getLeadChannel(selectedLead) === "INSTAGRAM"
+                        ? (selectedLead.origen || "Instagram DM")
+                        : selectedLead.telefono}
                     </span>
                     {!showDetails && (
                       <div className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap">
-                        <div className="h-1 w-1 rounded-full bg-emerald-500" />
-                        <span className="truncate text-[8px] font-black tracking-widest text-emerald-500/70 uppercase">
-                          WhatsApp Cloud API
-                        </span>
+                        {getLeadChannel(selectedLead) === "INSTAGRAM" ? (
+                          <>
+                            <div className="h-1.5 w-1.5 rounded-full bg-pink-500" />
+                            <span className="truncate text-[8px] font-black tracking-widest text-pink-400 uppercase">
+                              Instagram DM
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <div className="h-1 w-1 rounded-full bg-emerald-500" />
+                            <span className="truncate text-[8px] font-black tracking-widest text-emerald-500/70 uppercase">
+                              WhatsApp Cloud API
+                            </span>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>

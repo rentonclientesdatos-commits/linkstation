@@ -4,6 +4,7 @@
 import { getAdminSupabaseClient } from "@/lib/supabase/server";
 import { getActiveTenantConfig } from "./tenant";
 import { whatsappBridge, WhatsAppConfig } from "../integrations/whatsapp";
+import { instagramClient } from "../integrations/instagram/client";
 import type { Database, Lead } from "@/types/database";
 
 type LeadRow = Database["public"]["Tables"]["lead"]["Row"];
@@ -39,6 +40,7 @@ export interface InboxLead {
   tipo_lead?: string | null;
   pais?: string | null;
   origen?: string | null;
+  canal_origen?: string | null;
   campana?: string | null;
   segmentacion?: string | null;
   created_at?: string | null;
@@ -164,6 +166,11 @@ export async function getInboxLeads(
         phone = "+" + phone;
       }
 
+      const canalOrigen = ((l as any).canal_origen as string) || null;
+      const isIg =
+        canalOrigen?.toLowerCase() === "instagram" ||
+        Boolean((l as unknown as Lead).metadata && ((l as unknown as Lead).metadata as any)?.instagram_igsid);
+
       return {
         id: l.id,
         tenant_id: l.tenant_id,
@@ -178,7 +185,8 @@ export async function getInboxLeads(
         created_at: l.fecha_creacion || null,
         tipo_lead: l.tipo_lead || "SIN CALIFICAR",
         pais: l.pais || "Identificando...",
-        origen: l.origen || "Manual / CRM",
+        origen: l.origen || (isIg ? "Instagram DM" : "Manual / CRM"),
+        canal_origen: canalOrigen || (isIg ? "instagram" : "whatsapp"),
         campana: l.campana || "General",
         segmentacion:
           (l as LeadRow & { segmentacion?: InboxLead["segmentacion"] }).segmentacion || null,
@@ -319,75 +327,110 @@ export async function sendManualMessage(
 
   const supabase = await getAdminSupabaseClient();
 
-  // 1. Fetch Lead data (for phone and name)
+  // 1. Fetch Lead data (for phone, channel and name)
   // Sprint 0 tarea 1-21: IDOR fix — filtro tenant_id obligatorio.
   const { data: leadRaw, error: leadError } = await supabase
     .from("lead")
-    .select("telefono, nombre, is_ai_enabled")
+    .select("telefono, nombre, is_ai_enabled, canal_origen, metadata")
     .eq("id", leadId)
     .eq("tenant_id", tenant.id)
     .single();
 
   if (leadError || !leadRaw) return { success: false, error: "Lead no encontrado" };
-   
+
   const lead = leadRaw as any;
+  const igsid: string | undefined = lead?.metadata?.instagram_igsid;
+  const isInstagram = lead?.canal_origen?.toLowerCase() === "instagram" || Boolean(igsid);
 
-  // 2. Resolve WhatsApp Config
-   
+  // 2. Resolve Channel Config & Send Real Message
   const conf = tenant.config as any;
-  const waConfig: WhatsAppConfig = {
-    accessToken: conf?.whatsapp?.accessToken,
-    phoneNumberId: conf?.whatsapp?.phoneNumberId,
-    wabaId: conf?.whatsapp?.wabaId,
-  };
 
-  // 3. Real WhatsApp Send (only if credentials exist)
-  if (waConfig.accessToken && waConfig.phoneNumberId) {
-    try {
-      if (type === "TEXT") {
-        await whatsappBridge.sendTextMessage(lead.telefono || "", content, waConfig);
-      } else {
-        // If templateComponents is provided from frontend, use it.
-        // Otherwise, try to auto-resolve {{1}} to name as fallback.
-        const finalComponents =
-          templateComponents ||
-          (lead.nombre
-            ? [
-                {
-                  type: "body",
-                  parameters: [{ type: "text", text: lead.nombre }],
-                },
-              ]
-            : []);
+  if (isInstagram && igsid) {
+    // Try instagram_configurations table first, then tenant.config.instagram
+    const { data: igDbConfig } = await (supabase.from("instagram_configurations") as any)
+      .select("page_access_token, ig_account_id, page_id")
+      .eq("tenant_id", tenant.id)
+      .eq("is_active", true)
+      .limit(1)
+      .maybeSingle();
 
-        await whatsappBridge.sendTemplateMessage(
-          lead.telefono || "",
-          content,
-          languageCode,
-          finalComponents,
-          waConfig
-        );
+    const pageAccessToken = igDbConfig?.page_access_token || conf?.instagram?.pageAccessToken;
+    const igAccountId = igDbConfig?.ig_account_id || conf?.instagram?.igAccountId || "";
+    const pageId = igDbConfig?.page_id || conf?.instagram?.pageId;
+
+    if (pageAccessToken) {
+      try {
+        await instagramClient.sendTextMessage(igsid, fullMappedText || content, {
+          pageAccessToken,
+          igAccountId,
+          pageId,
+        });
+      } catch (igError) {
+        const err = igError as { message: string; response?: { data: Record<string, unknown> } };
+        const errorMsg = err.response?.data?.error
+          ? (err.response.data.error as { message: string }).message
+          : err.message;
+        console.error("[INBOX] Instagram Send Error:", errorMsg);
+        return { success: false, error: `Error de Meta (Instagram): ${errorMsg}` };
       }
-    } catch (waError) {
-      const err = waError as { message: string; response?: { data: Record<string, unknown> } };
-      const errorMsg = err.response?.data?.error
-        ? (err.response.data.error as { message: string }).message
-        : err.message;
-      console.error("[INBOX] WhatsApp Send Error:", errorMsg);
-
-      // Log to system_logs for the user to see
-       
-      await supabase.from("system_logs").insert({
-        tenant_id: tenant.id,
-        event_type: "WHATSAPP_SEND_ERROR",
-        message: `Error enviando ${type}: ${errorMsg}`,
-        metadata: { leadId, error: err.response?.data || err.message },
-      });
-
-      return { success: false, error: `Error de Meta: ${errorMsg}` };
+    } else {
+      console.warn("[INBOX] No Instagram credentials - Persisting as local message.");
     }
   } else {
-    console.warn("[INBOX] No WhatsApp credentials - Persisting as MOCK message locally.");
+    const waConfig: WhatsAppConfig = {
+      accessToken: conf?.whatsapp?.accessToken,
+      phoneNumberId: conf?.whatsapp?.phoneNumberId,
+      wabaId: conf?.whatsapp?.wabaId,
+    };
+
+    // 3. Real WhatsApp Send (only if credentials exist)
+    if (waConfig.accessToken && waConfig.phoneNumberId) {
+      try {
+        if (type === "TEXT") {
+          await whatsappBridge.sendTextMessage(lead.telefono || "", content, waConfig);
+        } else {
+          // If templateComponents is provided from frontend, use it.
+          // Otherwise, try to auto-resolve {{1}} to name as fallback.
+          const finalComponents =
+            templateComponents ||
+            (lead.nombre
+              ? [
+                  {
+                    type: "body",
+                    parameters: [{ type: "text", text: lead.nombre }],
+                  },
+                ]
+              : []);
+
+          await whatsappBridge.sendTemplateMessage(
+            lead.telefono || "",
+            content,
+            languageCode,
+            finalComponents,
+            waConfig
+          );
+        }
+      } catch (waError) {
+        const err = waError as { message: string; response?: { data: Record<string, unknown> } };
+        const errorMsg = err.response?.data?.error
+          ? (err.response.data.error as { message: string }).message
+          : err.message;
+        console.error("[INBOX] WhatsApp Send Error:", errorMsg);
+
+        // Log to system_logs for the user to see
+
+        await supabase.from("system_logs").insert({
+          tenant_id: tenant.id,
+          event_type: "WHATSAPP_SEND_ERROR",
+          message: `Error enviando ${type}: ${errorMsg}`,
+          metadata: { leadId, error: err.response?.data || err.message },
+        });
+
+        return { success: false, error: `Error de Meta: ${errorMsg}` };
+      }
+    } else {
+      console.warn("[INBOX] No WhatsApp credentials - Persisting as MOCK message locally.");
+    }
   }
 
   // 4. HANDOVER: Disable AI for this lead since a human intervened
