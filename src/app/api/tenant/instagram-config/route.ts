@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from "next/server";
+import axios from "axios";
 import { getAdminSupabaseClient } from "@/lib/supabase/server";
 
 /**
@@ -8,6 +9,9 @@ import { getAdminSupabaseClient } from "@/lib/supabase/server";
  *
  * POST /api/tenant/instagram-config
  * Saves (upserts) the Instagram configuration.
+ *
+ * DELETE /api/tenant/instagram-config?tenantId=xxx
+ * Disconnects the Instagram account for a tenant.
  */
 
 export async function GET(req: Request) {
@@ -124,6 +128,75 @@ export async function POST(req: Request) {
             },
           },
         } as never)
+        .eq("id", tenantId);
+    }
+
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: Request) {
+  try {
+    const { searchParams } = new URL(req.url);
+    let tenantId = searchParams.get("tenantId");
+
+    if (!tenantId) {
+      try {
+        const body = await req.json();
+        tenantId = body?.tenantId;
+      } catch {
+        // no JSON body
+      }
+    }
+
+    if (!tenantId) {
+      return NextResponse.json({ error: "Missing tenantId" }, { status: 400 });
+    }
+
+    const supabase = await getAdminSupabaseClient();
+
+    // 1. Fetch current config so we can unsubscribe page webhook cleanly (best-effort)
+    const { data: igConfig } = await (supabase.from("instagram_configurations") as any)
+      .select("page_id, page_access_token")
+      .eq("tenant_id", tenantId)
+      .maybeSingle();
+
+    if (igConfig?.page_id && igConfig?.page_access_token) {
+      try {
+        await axios.delete(
+          `https://graph.facebook.com/v20.0/${igConfig.page_id}/subscribed_apps`,
+          { params: { access_token: igConfig.page_access_token } }
+        );
+      } catch (unsubErr) {
+        console.warn("[IG CONFIG DELETE] Meta unsubscribe warning (non-blocking):", unsubErr);
+      }
+    }
+
+    // 2. Remove from instagram_configurations
+    const { error: delError } = await (supabase.from("instagram_configurations") as any)
+      .delete()
+      .eq("tenant_id", tenantId);
+
+    if (delError) {
+      console.warn("[IG CONFIG DELETE] Table delete warning:", delError.message);
+    }
+
+    // 3. Also clear fallback config in tenants.config.instagram if present
+    const { data: tenant } = await supabase
+      .from("tenants")
+      .select("config")
+      .eq("id", tenantId)
+      .maybeSingle();
+
+    const existingConfig = (tenant?.config as Record<string, unknown>) || {};
+    if ("instagram" in existingConfig) {
+      const restConfig = { ...existingConfig };
+      delete restConfig.instagram;
+      await supabase
+        .from("tenants")
+        .update({ config: restConfig } as never)
         .eq("id", tenantId);
     }
 

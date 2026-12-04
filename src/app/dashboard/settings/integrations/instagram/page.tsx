@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Info,
   Link2,
+  Link2Off,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
@@ -52,6 +53,8 @@ export default function InstagramSettingsPage() {
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [showToken, setShowToken] = useState(false);
@@ -188,6 +191,44 @@ export default function InstagramSettingsPage() {
     }
   }
 
+  // ── Disconnect account ─────────────────────────────────────────────────────
+  async function handleDisconnect() {
+    if (!tenantId) return;
+    setDisconnecting(true);
+    try {
+      const res = await fetch(`/api/tenant/instagram-config?tenantId=${tenantId}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || "Error al desconectar");
+
+      setConfig({
+        pageAccessToken: "",
+        igAccountId: "",
+        pageId: "",
+        webhookVerifyToken: DEFAULT_VERIFY_TOKEN,
+        aiEnabled: true,
+        leadAdsEnabled: true,
+        connectedAt: undefined,
+      });
+      setTestResult(null);
+      setConfirmDisconnect(false);
+      toast({
+        variant: "success",
+        title: "Cuenta desconectada",
+        description: "Ya puedes conectar otra cuenta de Instagram.",
+      });
+    } catch (err) {
+      toast({
+        variant: "error",
+        title: "Error al desconectar",
+        description: (err as Error).message,
+      });
+    } finally {
+      setDisconnecting(false);
+    }
+  }
+
   // ── Copy to clipboard ──────────────────────────────────────────────────────
   async function copyToClipboard(text: string, key: string) {
     await navigator.clipboard.writeText(text);
@@ -273,21 +314,6 @@ export default function InstagramSettingsPage() {
               </button>
             </a>
 
-            {config.connectedAt && (
-              <div className="bg-emerald-500/8 border border-emerald-500/20 rounded-xl px-4 py-3 text-xs flex items-center gap-2">
-                <CheckCircle className="h-4 w-4 text-emerald-500 shrink-0" />
-                <span className="text-emerald-700 dark:text-emerald-400">
-                  <strong>Instagram activo.</strong>
-                  {config.igAccountId && (
-                    <> ID: <code className="font-mono bg-emerald-500/10 px-1 rounded">{config.igAccountId}</code></>
-                  )}
-                  {config.pageId && (
-                    <> · Página: <code className="font-mono bg-emerald-500/10 px-1 rounded">{config.pageId}</code></>
-                  )}
-                </span>
-              </div>
-            )}
-
             <p className="text-muted-foreground text-[11px] leading-relaxed">
               Al hacer clic se abrirá el diálogo oficial de Facebook. Selecciona tu cuenta y la Página conectada a Instagram.
               El token de larga duración (60 días), el Page ID y el Instagram Account ID se guardan automáticamente.
@@ -317,6 +343,75 @@ export default function InstagramSettingsPage() {
               </a>
               . Usa el formulario manual de abajo mientras tanto.
             </p>
+          </div>
+        )}
+
+        {(config.connectedAt || config.igAccountId || config.pageAccessToken) && (
+          <div className="bg-emerald-500/8 border border-emerald-500/20 rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs">
+                <CheckCircle className="h-4 w-4 text-emerald-500 shrink-0" />
+                <span className="text-emerald-700 dark:text-emerald-400">
+                  <strong>Instagram activo.</strong>
+                  {config.igAccountId && (
+                    <> ID: <code className="font-mono bg-emerald-500/10 px-1 rounded">{config.igAccountId}</code></>
+                  )}
+                  {config.pageId && (
+                    <> · Página: <code className="font-mono bg-emerald-500/10 px-1 rounded">{config.pageId}</code></>
+                  )}
+                </span>
+              </div>
+
+              {!confirmDisconnect && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setConfirmDisconnect(true)}
+                  className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive h-8 text-xs shrink-0"
+                >
+                  <Link2Off className="mr-1.5 h-3.5 w-3.5" />
+                  Desconectar cuenta
+                </Button>
+              )}
+            </div>
+
+            {confirmDisconnect && (
+              <div className="border-destructive/30 bg-destructive/5 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+                <p className="text-destructive text-xs font-medium">
+                  ¿Desconectar esta cuenta de Instagram? Dejarás de recibir DMs hasta conectar otra.
+                </p>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={disconnecting}
+                    onClick={() => setConfirmDisconnect(false)}
+                    className="h-7 text-xs"
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={disconnecting}
+                    onClick={handleDisconnect}
+                    className="h-7 text-xs"
+                  >
+                    {disconnecting ? (
+                      <>
+                        <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                        Desconectando...
+                      </>
+                    ) : (
+                      "Sí, desconectar"
+                    )}
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
