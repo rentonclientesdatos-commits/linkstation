@@ -4,6 +4,8 @@ import { orchestrator } from "@/lib/core/orchestrator";
 import { verifyHmacSignature } from "@/lib/security/webhook-hmac";
 import type { Lead } from "@/types/database";
 
+export const maxDuration = 60;
+
 /**
  * DYNAMIC WEBHOOK HANDLER (v1.1 — BUG-SEC-02 fix 29-05-2026)
  * Pattern: /api/webhooks/workflow/[workflowId]/[path]/[nodeId]
@@ -181,14 +183,91 @@ async function handleWebhook(
       }
     }
 
-    // B) Support Typeform format: payload.form_response.answers = [ ... ]
+    // B) Support Typeform format: payload.form_response = { token, hidden, definition: { fields }, answers }
     const tfResponse = (payload.form_response as Record<string, unknown>) || {};
+    const tfHidden = (tfResponse.hidden as Record<string, unknown>) || {};
+    for (const [hk, hv] of Object.entries(tfHidden)) {
+      if (hv === undefined || hv === null || hv === "") continue;
+      extractedVariables[hk] = hv;
+      const hLower = hk.toLowerCase();
+      const hStr = String(hv).trim();
+      if (!telefono && (hLower.includes("tel") || hLower.includes("phone") || hLower.includes("whatsapp") || hLower.includes("celular"))) {
+        telefono = hStr;
+      } else if (!nombre && (hLower.includes("nombre") || hLower.includes("name"))) {
+        nombre = hStr;
+      } else if (!email && (hLower.includes("email") || hLower.includes("correo"))) {
+        email = hStr;
+      }
+    }
+
     if (Array.isArray(tfResponse.answers)) {
+      const tfDef = (tfResponse.definition as Record<string, unknown>) || {};
+      const tfFields = Array.isArray(tfDef.fields)
+        ? (tfDef.fields as Array<{ id?: string; title?: string; ref?: string; type?: string }>)
+        : [];
+      const fieldMetaById = new Map(tfFields.filter((f) => f.id).map((f) => [f.id!, f]));
+
+      let firstTextAnswer: string | undefined;
       const answers = tfResponse.answers as Array<Record<string, unknown>>;
+
       for (const a of answers) {
-        if (a.type === "phone_number" && a.phone_number) telefono = String(a.phone_number).trim();
-        if (a.type === "email" && a.email) email = String(a.email).trim();
-        if (a.type === "text" && !nombre && a.text) nombre = String(a.text).trim();
+        const aType = String(a.type || "");
+        const fieldInfo = (a.field as { id?: string; ref?: string; type?: string } | undefined) || {};
+        const defField = fieldInfo.id ? fieldMetaById.get(fieldInfo.id) : undefined;
+        const fieldTitle = defField?.title || fieldInfo.ref || "";
+        const titleLower = fieldTitle.toLowerCase();
+
+        // Extract scalar/readable value from any Typeform answer type
+        let valStr = "";
+        if (aType === "phone_number" && a.phone_number) valStr = String(a.phone_number).trim();
+        else if (aType === "email" && a.email) valStr = String(a.email).trim();
+        else if (aType === "text" && a.text) valStr = String(a.text).trim();
+        else if (aType === "number" && a.number !== undefined) valStr = String(a.number).trim();
+        else if (aType === "boolean" && a.boolean !== undefined) valStr = String(a.boolean);
+        else if (aType === "date" && a.date) valStr = String(a.date).trim();
+        else if (aType === "url" && a.url) valStr = String(a.url).trim();
+        else if (aType === "choice" && a.choice && typeof a.choice === "object") {
+          valStr = String((a.choice as Record<string, unknown>).label || (a.choice as Record<string, unknown>).other || "").trim();
+        } else if (aType === "choices" && a.choices && typeof a.choices === "object") {
+          const labels = (a.choices as { labels?: unknown[]; other?: string }).labels;
+          valStr = Array.isArray(labels) ? labels.map(String).join(", ") : "";
+        }
+
+        if (!valStr) continue;
+
+        if (fieldTitle) extractedVariables[fieldTitle] = valStr;
+        if (fieldInfo.ref) extractedVariables[fieldInfo.ref] = valStr;
+
+        if (
+          aType === "phone_number" ||
+          (!telefono &&
+            (titleLower.includes("tel") ||
+              titleLower.includes("phone") ||
+              titleLower.includes("celular") ||
+              titleLower.includes("whatsapp") ||
+              titleLower.includes("móvil") ||
+              titleLower.includes("movil")))
+        ) {
+          if (!telefono) telefono = valStr;
+        } else if (aType === "email" || (!email && (titleLower.includes("email") || titleLower.includes("correo") || titleLower.includes("mail")))) {
+          if (!email) email = valStr;
+        } else if (
+          !nombre &&
+          (titleLower.includes("nombre") ||
+            titleLower.includes("name") ||
+            titleLower.includes("apellido") ||
+            titleLower.includes("cliente"))
+        ) {
+          nombre = valStr;
+        }
+
+        if (aType === "text" && !firstTextAnswer) {
+          firstTextAnswer = valStr;
+        }
+      }
+
+      if (!nombre && firstTextAnswer) {
+        nombre = firstTextAnswer;
       }
     }
 
@@ -269,6 +348,8 @@ async function handleWebhook(
     const idLeadExterno =
       (payload.id_lead_externo as string | undefined) ??
       (tallyData.responseId as string | undefined) ??
+      (tfResponse.token as string | undefined) ??
+      (payload.event_id as string | undefined) ??
       `wh_${nodeId}_${Date.now()}`;
 
     // Ingest Lead safely without relying on non-existent composite unique constraints
@@ -380,12 +461,23 @@ async function handleWebhook(
     }
 
     // 6. Trigger Orchestration specifically from this Webhook Node (if phone is present)
+    // Await execution so Vercel serverless does not terminate before Ultravox / Telephony completes.
+    let orchestrationTriggered = false;
+    let orchestrationError: string | null = null;
     if (telefono && telefono !== "N/A") {
-      orchestrator
-        .executeWorkflow(workflowId, lead, workflow.tenant_id, extractedVariables, nodeId)
-        .catch((err) => {
-          console.error("[WEBHOOK] Orchestration trigger failed:", err);
-        });
+      try {
+        await orchestrator.executeWorkflow(
+          workflowId,
+          lead,
+          workflow.tenant_id,
+          extractedVariables,
+          nodeId
+        );
+        orchestrationTriggered = true;
+      } catch (err) {
+        orchestrationError = err instanceof Error ? err.message : String(err);
+        console.error("[WEBHOOK] Orchestration trigger failed:", err);
+      }
     } else {
       console.log("[WEBHOOK] Data ingested successfully without valid phone number for immediate calling");
     }
@@ -395,6 +487,8 @@ async function handleWebhook(
       message: "Webhook processed and automation triggered successfully",
       node: nodeId,
       lead_id: lead.id,
+      orchestration_triggered: orchestrationTriggered,
+      ...(orchestrationError ? { orchestration_error: orchestrationError } : {}),
     });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : String(error);
