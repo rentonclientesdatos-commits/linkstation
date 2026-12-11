@@ -1282,21 +1282,31 @@ export class Orchestrator {
     switch (action_type) {
       case "VOICE_CALL":
       case "CALL": {
-        const uApiKey = tenantConf?.ultravox?.api_key;
+        const uApiKey =
+          tenantConf?.ultravox?.api_key ||
+          tenantConf?.ultravox?.apiKey ||
+          process.env.ULTRAVOX_API_KEY;
         if (!uApiKey) {
-          console.error("[ORCHESTRATOR] Ultravox API key missing for tenant", tenantId);
-          break;
+          throw new Error(
+            `Falta la API Key de Ultravox para el tenant ${tenantId}. Conéctala en Agentes de Voz o Ajustes.`
+          );
         }
 
         let targetAgentId = conf?.agentId;
         let agentName = conf?.agentName || "Sofía";
 
-        // Si agentId es UUID interno o nombre, intentar resolver provider_agent_id
+        // Si agentId es UUID interno o provider_agent_id externo, resolver provider_agent_id de Ultravox
         if (targetAgentId) {
-          const { data: vAgent } = await supabase
-            .from("voice_agents")
-            .select("provider_agent_id, name")
-            .or(`id.eq.${targetAgentId},provider_agent_id.eq.${targetAgentId}`)
+          const isUuid =
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+              String(targetAgentId)
+            );
+          const query = supabase.from("voice_agents").select("provider_agent_id, name");
+          const { data: vAgent } = await (
+            isUuid
+              ? query.or(`id.eq.${targetAgentId},provider_agent_id.eq.${targetAgentId}`)
+              : query.eq("provider_agent_id", targetAgentId)
+          )
             .limit(1)
             .maybeSingle();
           if (vAgent) {
@@ -1542,7 +1552,7 @@ export class Orchestrator {
             tenantConf?.telephony?.fromNumber;
           if (fromNum) {
             await telephonyProvider.triggerCall({
-              to: lead.telefono || "",
+              to: toPhone || lead.telefono || "",
               from: fromNum,
               joinUrl: ultravoxRes.join_url,
               recordingEnabled: true,

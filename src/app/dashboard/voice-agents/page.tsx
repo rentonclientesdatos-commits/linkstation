@@ -23,6 +23,12 @@ import {
   Code2,
   ExternalLink,
   Globe,
+  KeyRound,
+  Eye,
+  EyeOff,
+  CheckCircle2,
+  Download,
+  X,
 } from "lucide-react";
 
 import { EmptyState } from "@/components/ui/empty-state";
@@ -39,6 +45,7 @@ import {
 import {
   syncUltravoxResources,
   listUltravoxAgents,
+  connectUltravoxApiKey,
   getUltravoxCallTranscript,
   createUltravoxAgent,
   updateUltravoxAgent,
@@ -86,6 +93,7 @@ function getRetellEngineType(
 
 export default function VoiceAgentsPage() {
   const tenantName = useTenantStore((s) => s.tenantName) || "ESDEN";
+  const storeTenantId = useTenantStore((s) => s.tenantId);
   const [agents, setAgents] = useState<VoiceAgent[]>([]);
 
   const [selectedAgent, setSelectedAgent] = useState<VoiceAgent | null>(null);
@@ -142,6 +150,11 @@ export default function VoiceAgentsPage() {
       systemPrompt?: string;
       voice?: string;
       model?: string;
+      callTemplate?: {
+        systemPrompt?: string;
+        voice?: string;
+        model?: string;
+      };
     }[]
   >([]);
   const [callLogs, setCallLogs] = useState<CallLog[]>([]);
@@ -153,6 +166,10 @@ export default function VoiceAgentsPage() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
+  const [isUltravoxApiModalOpen, setIsUltravoxApiModalOpen] = useState(false);
+  const [ultravoxKeyInput, setUltravoxKeyInput] = useState("");
+  const [showUltravoxKey, setShowUltravoxKey] = useState(false);
+  const [isConnectingUltravox, setIsConnectingUltravox] = useState(false);
 
   // Form State for Variants
   const [variantA, setVariantA] = useState<Partial<VoiceAgentVariant>>({});
@@ -331,34 +348,45 @@ export default function VoiceAgentsPage() {
     systemPrompt?: string;
     voice?: string;
     model?: string;
+    callTemplate?: {
+      systemPrompt?: string;
+      voice?: string;
+      model?: string;
+    };
   }) => {
     const agentId = uAgent.agentId || uAgent.id;
-    if (!agentId || !tenantId) return;
+    const targetTid = tenantId || storeTenantId;
+    if (!agentId || !targetTid) return;
     setIsImporting(true);
     try {
+      const promptText = uAgent.callTemplate?.systemPrompt || uAgent.systemPrompt || "";
+      const voiceId = uAgent.callTemplate?.voice || uAgent.voice || "";
+      const modelId = uAgent.callTemplate?.model || uAgent.model || "fixie-ai/ultravox-70b";
+
       const res = await saveVoiceAgent(
         {
           name: uAgent.name || "Agente Ultravox",
           provider: "ULTRAVOX",
           provider_agent_id: agentId,
-          voice_id: uAgent.voice || "",
-          retell_llm_id: uAgent.model || "fixie-ai/ultravox-70b",
+          voice_id: voiceId,
+          retell_llm_id: modelId,
+          prompt_text_retell: promptText,
           status: "ACTIVE",
         },
-        tenantId
+        targetTid
       );
 
       if (res.success && res.data) {
-        if (uAgent.systemPrompt) {
+        if (promptText) {
           await saveVoiceVariant({
             agent_id: res.data.id,
             is_variant_b: false,
             version_label: "v1.0",
-            prompt_text: uAgent.systemPrompt,
+            prompt_text: promptText,
             weight: 0.5,
           });
         }
-        await loadAgents(tenantId);
+        await loadAgents(targetTid);
         setSelectedAgent(res.data);
         toast({
           variant: "success",
@@ -375,6 +403,109 @@ export default function VoiceAgentsPage() {
       });
     } finally {
       setIsImporting(false);
+    }
+  };
+
+  const handleImportAllUltravoxAgents = async (listOverride?: typeof availableUltravoxAgents) => {
+    const targetTid = tenantId || storeTenantId;
+    if (!targetTid) return;
+    const localIds = new Set(agents.map((a) => a.provider_agent_id).filter(Boolean));
+    const sourceList = listOverride || availableUltravoxAgents;
+    const toImport = sourceList.filter((u) => {
+      const id = u.agentId || u.id;
+      return id && !localIds.has(id);
+    });
+    if (toImport.length === 0) return;
+
+    setIsImporting(true);
+    let importedCount = 0;
+    try {
+      for (const uAgent of toImport) {
+        const agentId = uAgent.agentId || uAgent.id;
+        if (!agentId) continue;
+        const promptText = uAgent.callTemplate?.systemPrompt || uAgent.systemPrompt || "";
+        const voiceId = uAgent.callTemplate?.voice || uAgent.voice || "";
+        const modelId = uAgent.callTemplate?.model || uAgent.model || "fixie-ai/ultravox-70b";
+
+        const res = await saveVoiceAgent(
+          {
+            name: uAgent.name || "Agente Ultravox",
+            provider: "ULTRAVOX",
+            provider_agent_id: agentId,
+            voice_id: voiceId,
+            retell_llm_id: modelId,
+            prompt_text_retell: promptText,
+            status: "ACTIVE",
+          },
+          targetTid
+        );
+        if (res.success && res.data) {
+          importedCount++;
+          if (promptText) {
+            await saveVoiceVariant({
+              agent_id: res.data.id,
+              is_variant_b: false,
+              version_label: "v1.0",
+              prompt_text: promptText,
+              weight: 0.5,
+            });
+          }
+        }
+      }
+      await loadAgents(targetTid);
+      toast({
+        variant: "success",
+        title: "Agentes importados",
+        description: `Se importaron ${importedCount} agente(s) de Ultravox correctamente.`,
+      });
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
+  const handleConnectUltravoxApi = async () => {
+    const targetTid = tenantId || storeTenantId;
+    const keyToSave = ultravoxKeyInput.trim();
+    if (!keyToSave) {
+      toast({
+        variant: "error",
+        title: "Falta la API Key",
+        description: "Pega tu API Key de Ultravox para conectar.",
+      });
+      return;
+    }
+
+    setIsConnectingUltravox(true);
+    try {
+      const res = await connectUltravoxApiKey(keyToSave, targetTid || undefined);
+      if (!res.success) {
+        toast({
+          variant: "error",
+          title: "Error de conexión",
+          description: res.error || "No se pudo conectar con Ultravox.",
+        });
+        return;
+      }
+
+      setUltravoxApiKey(keyToSave);
+      setAvailableProviders((prev) => (prev.includes("ULTRAVOX") ? prev : [...prev, "ULTRAVOX"]));
+      if (res.voices) setAvailableUltravoxVoices(res.voices);
+      if (res.models) setAvailableUltravoxModels(res.models);
+      if (res.agents) setAvailableUltravoxAgents(res.agents);
+
+      toast({
+        variant: "success",
+        title: "API de Ultravox conectada",
+        description: `Se encontraron ${res.agents?.length || 0} agente(s) en tu cuenta de Ultravox.`,
+      });
+    } catch (e) {
+      toast({
+        variant: "error",
+        title: "Error inesperado",
+        description: e instanceof Error ? e.message : "No se pudo conectar con Ultravox.",
+      });
+    } finally {
+      setIsConnectingUltravox(false);
     }
   };
 
@@ -423,15 +554,18 @@ export default function VoiceAgentsPage() {
     const config = (tenant.config as any) || {};
 
     const rKey = config.retell?.api_key || "";
-    const uKey = config.ultravox?.api_key || "";
+    const uKey = config.ultravox?.api_key || config.ultravox?.apiKey || "";
 
     const providers: string[] = [];
     if (uKey) {
       providers.push("ULTRAVOX");
       setUltravoxApiKey(uKey);
+      setUltravoxKeyInput(uKey);
       handleSyncUltravoxResources(uKey);
     } else {
       setUltravoxApiKey("");
+      setUltravoxKeyInput("");
+      setAvailableUltravoxAgents([]);
     }
 
     setAvailableProviders(providers);
@@ -448,10 +582,12 @@ export default function VoiceAgentsPage() {
     }
   };
 
-  // Load Retell/Ultravox API Key and tenant ID on mount — auto-sync if keys exist
+  // Load Ultravox API Key and tenant ID on mount or when tenant changes — auto-sync if keys exist
   useEffect(() => {
+    setSelectedAgent(null);
+    setAgents([]);
     refreshConfiguration();
-  }, []);
+  }, [storeTenantId]);
 
   const handleCreateOrUpdateAgent = async () => {
     if (!editingAgentData.name?.trim()) return;
@@ -836,12 +972,27 @@ export default function VoiceAgentsPage() {
             )}
           </div>
           <div className="flex items-center gap-1">
+            <button
+              onClick={() => {
+                setUltravoxKeyInput(ultravoxApiKey || "");
+                setIsUltravoxApiModalOpen(true);
+              }}
+              className={cn(
+                "flex items-center justify-center rounded p-1.5 transition-colors",
+                ultravoxApiKey
+                  ? "bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20"
+                  : "bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
+              )}
+              title={ultravoxApiKey ? "API Ultravox conectada (clic para editar)" : "Conectar API de Ultravox"}
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+            </button>
             {ultravoxApiKey && (
               <button
                 onClick={() => handleSyncUltravoxResources(ultravoxApiKey, true)}
                 disabled={isSyncing}
                 className="text-muted-foreground hover:bg-muted hover:text-foreground flex items-center justify-center rounded p-1.5 transition-colors"
-                title="Sincronizar recursos de Ultravox"
+                title="Sincronizar agentes y recursos desde Ultravox"
               >
                 <RefreshCw
                   className={cn("h-3.5 w-3.5", isSyncing && "animate-spin text-purple-500")}
@@ -901,6 +1052,16 @@ export default function VoiceAgentsPage() {
                   <p className="text-muted-foreground">No hay agentes de voz creados.</p>
                   <button
                     onClick={() => {
+                      setUltravoxKeyInput(ultravoxApiKey || "");
+                      setIsUltravoxApiModalOpen(true);
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-purple-500/40 bg-purple-500/10 px-3 py-2 text-xs font-bold text-purple-400 transition-colors hover:bg-purple-500/20"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    {ultravoxApiKey ? "Traer Agentes Ultravox" : "Conectar API Ultravox"}
+                  </button>
+                  <button
+                    onClick={() => {
                       setSelectedAgent(null);
                       setEditingAgentData({
                         name: "Agente Principal Ultravox",
@@ -917,7 +1078,7 @@ export default function VoiceAgentsPage() {
                       });
                       setIsCreateModalOpen(true);
                     }}
-                    className="rounded-xl bg-purple-600 px-3.5 py-2 text-xs font-bold text-white shadow-md transition-colors hover:bg-purple-700"
+                    className="w-full rounded-xl bg-purple-600 px-3.5 py-2 text-xs font-bold text-white shadow-md transition-colors hover:bg-purple-700"
                   >
                     + Crear Agente Ultravox
                   </button>
@@ -955,6 +1116,22 @@ export default function VoiceAgentsPage() {
                 ))}
 
                 {/* Unimported Ultravox Agents */}
+                {uniqueUltravoxAgents.length > 0 && (
+                  <div className="pt-2 space-y-1">
+                    <div className="flex items-center justify-between px-1 pb-1">
+                      <span className="text-[10px] font-bold tracking-wider text-purple-400 uppercase">
+                        En Ultravox ({uniqueUltravoxAgents.length})
+                      </span>
+                      <button
+                        onClick={() => handleImportAllUltravoxAgents(uniqueUltravoxAgents)}
+                        disabled={isImporting}
+                        className="text-[10px] font-bold text-purple-400 hover:text-purple-300 underline disabled:opacity-50"
+                      >
+                        Importar todos
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {uniqueUltravoxAgents.map((u) => {
                   const uId = u.agentId || u.id || "";
                   return (
@@ -1041,30 +1218,42 @@ export default function VoiceAgentsPage() {
               size="sm"
               icon={<Mic className="h-10 w-10 text-purple-400" />}
               title="Sin agente seleccionado"
-              description="Selecciona un agente en el menú lateral o crea uno nuevo para empezar a configurarlo."
+              description="Conecta tu API Key de Ultravox para traer tus agentes existentes, o crea uno nuevo desde cero."
             />
-            <button
-              onClick={() => {
-                setSelectedAgent(null);
-                setEditingAgentData({
-                  name: "Agente Principal Ultravox",
-                  description: "",
-                  provider: "ULTRAVOX",
-                  provider_agent_id: "",
-                  voice_id: availableUltravoxVoices[0]?.id || "",
-                  retell_llm_id: availableUltravoxModels[0]?.id || "fixie-ai/ultravox-70b",
-                });
-                setVariantA({
-                  version_label: "v1.0",
-                  prompt_text: `Eres un asistente de voz telefónico inteligente y profesional para ${tenantName}. Tu objetivo es responder preguntas y cualificar leads.`,
-                  weight: 0.5,
-                });
-                setIsCreateModalOpen(true);
-              }}
-              className="mt-4 rounded-xl bg-purple-600 px-5 py-2.5 text-xs font-bold text-white shadow-lg transition-all hover:bg-purple-700"
-            >
-              + Crear Nuevo Agente Ultravox
-            </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+              <button
+                onClick={() => {
+                  setUltravoxKeyInput(ultravoxApiKey || "");
+                  setIsUltravoxApiModalOpen(true);
+                }}
+                className="flex items-center gap-2 rounded-xl border border-purple-500/40 bg-purple-500/10 px-5 py-2.5 text-xs font-bold text-purple-400 shadow-sm transition-all hover:bg-purple-500/20"
+              >
+                <KeyRound className="h-4 w-4" />
+                {ultravoxApiKey ? "Traer Agentes de Ultravox" : "Conectar API de Ultravox"}
+              </button>
+              <button
+                onClick={() => {
+                  setSelectedAgent(null);
+                  setEditingAgentData({
+                    name: "Agente Principal Ultravox",
+                    description: "",
+                    provider: "ULTRAVOX",
+                    provider_agent_id: "",
+                    voice_id: availableUltravoxVoices[0]?.id || "",
+                    retell_llm_id: availableUltravoxModels[0]?.id || "fixie-ai/ultravox-70b",
+                  });
+                  setVariantA({
+                    version_label: "v1.0",
+                    prompt_text: `Eres un asistente de voz telefónico inteligente y profesional para ${tenantName}. Tu objetivo es responder preguntas y cualificar leads.`,
+                    weight: 0.5,
+                  });
+                  setIsCreateModalOpen(true);
+                }}
+                className="rounded-xl bg-purple-600 px-5 py-2.5 text-xs font-bold text-white shadow-lg transition-all hover:bg-purple-700"
+              >
+                + Crear Nuevo Agente Ultravox
+              </button>
+            </div>
           </div>
         ) : (
           <div className="bg-background flex flex-1 overflow-hidden">
@@ -1088,6 +1277,163 @@ export default function VoiceAgentsPage() {
           </div>
         )}
       </div>
+
+      {/* Connect Ultravox API Modal */}
+      <AnimatePresence>
+        {isUltravoxApiModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+            <div className="border-border bg-card w-full max-w-lg space-y-4 rounded-2xl border p-6 shadow-2xl">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-500/15 text-purple-400">
+                    <KeyRound className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-foreground text-base font-bold">
+                      Conectar API de Ultravox
+                    </h3>
+                    <p className="text-muted-foreground text-xs">
+                      Guarda tu API Key e importa tus agentes listos para disparar llamadas
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsUltravoxApiModalOpen(false)}
+                  className="text-muted-foreground hover:text-foreground rounded-lg p-1.5"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-muted-foreground text-xs font-bold tracking-wider uppercase">
+                  Ultravox API Key
+                </label>
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      type={showUltravoxKey ? "text" : "password"}
+                      placeholder="uvox_..."
+                      value={ultravoxKeyInput}
+                      onChange={(e) => setUltravoxKeyInput(e.target.value)}
+                      className="border-border bg-background w-full rounded-xl border py-2.5 pr-10 pl-3 font-mono text-xs focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowUltravoxKey(!showUltravoxKey)}
+                      className="text-muted-foreground hover:text-foreground absolute top-1/2 right-3 -translate-y-1/2"
+                    >
+                      {showUltravoxKey ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleConnectUltravoxApi}
+                    disabled={isConnectingUltravox || !ultravoxKeyInput.trim()}
+                    className="flex shrink-0 items-center gap-1.5 rounded-xl bg-purple-600 px-4 py-2.5 text-xs font-bold text-white shadow-md transition-colors hover:bg-purple-700 disabled:opacity-50"
+                  >
+                    {isConnectingUltravox ? (
+                      <>
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                        Conectando...
+                      </>
+                    ) : (
+                      <>
+                        <Zap className="h-3.5 w-3.5" />
+                        Conectar y Traer
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="text-muted-foreground text-[11px]">
+                  Obtén tu clave en{" "}
+                  <a
+                    href="https://app.ultravox.ai"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-purple-400 underline underline-offset-2"
+                  >
+                    app.ultravox.ai → Settings → API Keys
+                  </a>
+                </p>
+              </div>
+
+              {availableUltravoxAgents.length > 0 && (
+                <div className="border-border bg-background/60 space-y-2 rounded-xl border p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold">
+                      Agentes encontrados en Ultravox ({availableUltravoxAgents.length})
+                    </span>
+                    {availableUltravoxAgents.some(
+                      (u) => !agents.some((a) => a.provider_agent_id === (u.agentId || u.id))
+                    ) && (
+                      <button
+                        type="button"
+                        onClick={() => handleImportAllUltravoxAgents(availableUltravoxAgents)}
+                        disabled={isImporting}
+                        className="flex items-center gap-1 rounded-lg bg-purple-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-purple-700 disabled:opacity-50"
+                      >
+                        <Download className="h-3 w-3" />
+                        Importar todos
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                    {availableUltravoxAgents.map((u) => {
+                      const uId = u.agentId || u.id || "";
+                      const alreadyImported = agents.some((a) => a.provider_agent_id === uId);
+                      return (
+                        <div
+                          key={uId}
+                          className="border-border bg-card flex items-center justify-between gap-2 rounded-lg border px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold">
+                              {u.name || "Agente Ultravox"}
+                            </p>
+                            <p className="text-muted-foreground truncate font-mono text-[10px]">
+                              {uId}
+                            </p>
+                          </div>
+                          {alreadyImported ? (
+                            <span className="flex shrink-0 items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-500">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Importado
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleImportUltravoxAgent(u)}
+                              disabled={isImporting}
+                              className="shrink-0 rounded-md bg-purple-500/15 px-2.5 py-1 text-[10px] font-bold text-purple-400 hover:bg-purple-500/25 disabled:opacity-50"
+                            >
+                              Importar
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsUltravoxApiModalOpen(false)}
+                  className="bg-muted hover:bg-muted/80 rounded-xl px-4 py-2 text-xs font-bold transition-colors"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Create Modal */}
       <AnimatePresence>

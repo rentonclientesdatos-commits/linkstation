@@ -1,6 +1,21 @@
 "use server";
 
 import { ultravoxBridge } from "../integrations/ultravox";
+import { getAdminSupabaseClient, getActiveTenantId } from "@/lib/supabase/server";
+
+export interface NormalizedUltravoxAgent {
+  agentId: string;
+  id: string;
+  name: string;
+  systemPrompt: string;
+  voice: string;
+  model: string;
+  callTemplate?: {
+    systemPrompt?: string;
+    voice?: string;
+    model?: string;
+  };
+}
 
 /**
  * ULTRAVOX RESOURCE SYNC
@@ -142,15 +157,106 @@ export async function syncUltravoxResources(apiKey: string) {
 }
 
 /**
- * Fetches the list of persistent agents from Ultravox.
+ * Fetches the list of persistent agents from Ultravox (normalized across API shapes).
  */
 export async function listUltravoxAgents(apiKey: string) {
   if (!apiKey) return { success: false, error: "API Key is required" };
   try {
-    const data = await ultravoxBridge.listAgents({ apiKey });
-    return { success: true, data: data.results || [] };
+    const data = await ultravoxBridge.listAgents({ apiKey: apiKey.trim() });
+    const rawList = data.results || data.agents || (Array.isArray(data) ? data : []);
+    const normalized: NormalizedUltravoxAgent[] = rawList
+      .map((a: any) => {
+        const id = String(a.agentId || a.id || "").trim();
+        if (!id) return null;
+        return {
+          agentId: id,
+          id,
+          name: a.name || "Agente Ultravox",
+          systemPrompt: a.callTemplate?.systemPrompt || a.systemPrompt || "",
+          voice: a.callTemplate?.voice || a.voice || "",
+          model: a.callTemplate?.model || a.model || "fixie-ai/ultravox-70b",
+          callTemplate: a.callTemplate,
+        };
+      })
+      .filter(Boolean) as NormalizedUltravoxAgent[];
+
+    return { success: true, data: normalized };
   } catch (error: unknown) {
     return { success: false, error: error instanceof Error ? error.message : "Unknown error" };
+  }
+}
+
+/**
+ * Validates an Ultravox API Key against Ultravox API, saves it into the tenant's config,
+ * and fetches all remote agents, voices, and models in one step.
+ */
+export async function connectUltravoxApiKey(apiKey: string, tenantId?: string) {
+  const cleanKey = (apiKey || "").trim();
+  if (!cleanKey) {
+    return { success: false, error: "Ingresa tu API Key de Ultravox." };
+  }
+
+  try {
+    // 1. Validate key & fetch agents directly from Ultravox
+    const agentsRes = await listUltravoxAgents(cleanKey);
+    if (!agentsRes.success) {
+      return {
+        success: false,
+        error: "No se pudo validar la API Key en Ultravox. Verifica que sea correcta y esté activa.",
+      };
+    }
+
+    // 2. Resolve target tenant
+    const targetTenantId = tenantId || (await getActiveTenantId());
+    if (!targetTenantId) {
+      return { success: false, error: "No hay un cliente (tenant) activo seleccionado." };
+    }
+
+    // 3. Persist into tenants.config.ultravox.api_key safely
+    const supabase = await getAdminSupabaseClient();
+    const { data: tenant, error: fetchErr } = await supabase
+      .from("tenants")
+      .select("config")
+      .eq("id", targetTenantId)
+      .single();
+
+    if (fetchErr || !tenant) {
+      return { success: false, error: "No se encontró el tenant para guardar la configuración." };
+    }
+
+    const currentConfig = ((tenant as any).config as Record<string, unknown>) || {};
+    const currentUltravox = (currentConfig.ultravox as Record<string, unknown>) || {};
+    const updatedConfig = {
+      ...currentConfig,
+      ultravox: {
+        ...currentUltravox,
+        api_key: cleanKey,
+      },
+    };
+
+    const { error: updateErr } = await supabase
+      .from("tenants")
+      .update({ config: updatedConfig } as never)
+      .eq("id", targetTenantId);
+
+    if (updateErr) {
+      return { success: false, error: `Error guardando configuración: ${updateErr.message}` };
+    }
+
+    // 4. Sync voices & models in parallel
+    const resourcesRes = await syncUltravoxResources(cleanKey);
+
+    return {
+      success: true,
+      agents: agentsRes.data || [],
+      voices: resourcesRes.success && resourcesRes.data ? resourcesRes.data.voices : [],
+      models: resourcesRes.success && resourcesRes.data ? resourcesRes.data.models : [],
+    };
+  } catch (error: unknown) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Error conectando con la API de Ultravox.",
+    };
   }
 }
 
