@@ -1733,7 +1733,10 @@ export function NodeConfigSidebar({ node, tenantId, workflowId, onSave, onClose 
                   }
 
                   return mappingList.map((item, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
+                    <div
+                      key={idx}
+                      className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1.25fr)_auto] items-center gap-2"
+                    >
                       <input
                         value={item.key}
                         onChange={(e) => {
@@ -1749,8 +1752,8 @@ export function NodeConfigSidebar({ node, tenantId, workflowId, onSave, onClose 
                             dynamicVariables: JSON.stringify(jsonOut, null, 2),
                           });
                         }}
-                        placeholder="Variable agente (ej: nombre)"
-                        className="w-1/3 h-9 rounded-xl border border-white/10 bg-black/40 px-3 font-mono text-xs text-cyan-300 outline-none placeholder:text-white/20 focus:border-cyan-500/40"
+                        placeholder="ej: nombre"
+                        className="h-9 w-full min-w-0 rounded-xl border border-white/10 bg-black/40 px-3 font-mono text-xs text-cyan-300 outline-none placeholder:text-white/20 focus:border-cyan-500/40"
                       />
                       <span className="text-white/30 text-xs">➔</span>
                       <input
@@ -1769,7 +1772,7 @@ export function NodeConfigSidebar({ node, tenantId, workflowId, onSave, onClose 
                           });
                         }}
                         placeholder="{{lead.telefono}}"
-                        className="flex-1 h-9 rounded-xl border border-white/10 bg-black/40 px-3 font-mono text-xs text-emerald-300 outline-none placeholder:text-white/20 focus:border-emerald-500/40"
+                        className="h-9 w-full min-w-0 rounded-xl border border-white/10 bg-black/40 px-3 font-mono text-xs text-emerald-300 outline-none placeholder:text-white/20 focus:border-emerald-500/40"
                       />
                       <button
                         type="button"
