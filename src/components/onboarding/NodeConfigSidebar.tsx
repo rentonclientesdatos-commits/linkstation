@@ -1603,20 +1603,6 @@ export function NodeConfigSidebar({ node, tenantId, workflowId, onSave, onClose 
               onChange={(id, name) => setConfig({ ...config, agentId: id, agentName: name || id })}
             />
 
-            <div className="space-y-2">
-              <label className="text-[10px] font-bold text-white/40 uppercase">
-                Número de Salida
-              </label>
-              <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-white/60">
-                <Phone className="h-4 w-4 text-blue-400" />
-                <span>Autoresuelto por la API del Proveedor</span>
-              </div>
-              <p className="px-1 text-[9px] text-white/30 italic">
-                El sistema detectará y utilizará automáticamente el número de teléfono que hayas
-                vinculado a este agente en Retell / Ultravox.
-              </p>
-            </div>
-
             {/* ── 1. TELÉFONO DESTINO (A quién llamar) ──────────────── */}
             <div className="space-y-2 rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-3.5">
               <label htmlFor="vc-dest-phone" className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-1.5">
