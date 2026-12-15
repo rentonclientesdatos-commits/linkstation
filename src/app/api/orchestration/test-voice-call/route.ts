@@ -151,7 +151,7 @@ export async function POST(req: Request) {
     // "medium.sip.outgoing.from": sip:+56233857269@compulan.3nx.co
     const rawPhone = String(phone);
     const toSipUri = formatSipUri(rawPhone, sipDomain);
-    const fromSipUri = formatSipUri(sipCallerId || rawPhone, sipDomain);
+    const fromSipUri = formatSipUri(sipCallerId || sipUsername || rawPhone, sipDomain);
 
     // ── DIAGNÓSTICO COMPLETO ──────────────────────────────────────────────────
     console.log("[TEST_VOICE_CALL] 🔍 SIP Credential Diagnostic:");

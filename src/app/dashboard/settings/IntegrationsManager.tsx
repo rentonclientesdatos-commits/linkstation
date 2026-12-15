@@ -242,8 +242,8 @@ export function IntegrationsManager({ tenantId, config, onChange }: Integrations
         </div>
       )}
 
-      {/* ── SECTION: CONECTABIT SIP ── */}
-      {matchesFilter("conectabit sip troncal outbound voz llamadas salientes telefonia") && (
+      {/* ── SECTION: SIP TRUNK (CONECTABIT / ZADARMA / CUSTOM) ── */}
+      {matchesFilter("conectabit zadarma sip troncal outbound voz llamadas salientes telefonia") && (
         <div className="space-y-6">
           <div className="flex items-center justify-between border-b border-[rgba(139,92,246,0.2)] pb-4">
             <div className="flex items-center gap-3">
@@ -252,7 +252,7 @@ export function IntegrationsManager({ tenantId, config, onChange }: Integrations
               </div>
               <div>
                 <h3 className="text-sm font-black tracking-tight text-white uppercase">
-                  Conectabit SIP — Troncal Saliente
+                  Troncal SIP Saliente (Conectabit / Zadarma / Otro)
                 </h3>
                 <p className="text-left text-[10px] font-bold tracking-widest text-slate-400 uppercase">
                   Credenciales de la troncal SIP para llamadas outbound via Ultravox
@@ -261,11 +261,47 @@ export function IntegrationsManager({ tenantId, config, onChange }: Integrations
             </div>
           </div>
 
+          {/* Preset selector */}
+          <div className="space-y-2">
+            <Label className="text-[10px] font-black tracking-widest text-slate-400 uppercase">
+              Proveedor SIP rápido
+            </Label>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {[
+                { label: "Conectabit", domain: "ultravox.conecta-bit.com:7560" },
+                { label: "Zadarma", domain: "sip.zadarma.com" },
+                { label: "Zadarma PBX", domain: "pbx.zadarma.com" },
+                { label: "Personalizado", domain: "" },
+              ].map((p) => {
+                const active = p.domain && conectabit.sip_domain === p.domain;
+                return (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => {
+                      if (p.domain) {
+                        updateField("conectabit", { ...conectabit, sip_domain: p.domain });
+                      }
+                    }}
+                    className={cn(
+                      "rounded-xl border px-3 py-2 text-xs font-bold transition-all",
+                      active
+                        ? "border-violet-400/60 bg-violet-500/20 text-white"
+                        : "border-white/10 bg-black/40 text-slate-400 hover:border-violet-500/30 hover:text-white"
+                    )}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Warning: explain field semantics to prevent swapping */}
           <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
             <p className="font-black uppercase tracking-widest text-amber-400 text-[9px] mb-1">⚠️ Mapeo correcto de credenciales</p>
-            <p><strong className="text-amber-300">Usuario SIP</strong> = identificador de la extensión/troncal (ej: <code className="font-mono text-amber-300">65312352624</code>)</p>
-            <p><strong className="text-amber-300">Contraseña SIP</strong> = clave secreta de autenticación (ej: <code className="font-mono text-amber-300">w655318M</code>)</p>
+            <p><strong className="text-amber-300">Usuario SIP</strong> = ID SIP o extensión (Conectabit: <code className="font-mono text-amber-300">65312352624</code> · Zadarma: <code className="font-mono text-amber-300">123456</code> o <code className="font-mono text-amber-300">12345-100</code>)</p>
+            <p><strong className="text-amber-300">Contraseña SIP</strong> = clave secreta de autenticación SIP de tu proveedor</p>
             <p className="mt-1 text-[9px] text-amber-300/60">Estos valores se envían directamente al campo <code>medium.sip.outgoing</code> de Ultravox.</p>
           </div>
 

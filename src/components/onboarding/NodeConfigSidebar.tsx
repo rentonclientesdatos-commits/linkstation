@@ -1892,30 +1892,90 @@ export function NodeConfigSidebar({ node, tenantId, workflowId, onSave, onClose 
                     <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-400" />
                     <p className="text-[9px] leading-relaxed text-white/50">
                       Ultravox llamará directamente a tu troncal SIP para hacer la llamada outbound.
-                      Ingresa las credenciales de tu proveedor SIP (Conectabit, VoIP.ms, etc.).
+                      Elige tu proveedor (<strong className="text-violet-300">Conectabit</strong>,{" "}
+                      <strong className="text-violet-300">Zadarma</strong> u otro) e ingresa tus credenciales SIP.
                       No se necesita Twilio Voice.
                     </p>
                   </div>
 
-                  {/* Quick Preset for Conectabit registered in Ultravox */}
-                  <div className="flex items-center justify-between rounded-xl border border-violet-500/20 bg-violet-500/10 px-3 py-2">
-                    <span className="text-[10px] text-violet-200">
-                      Cuenta detectada: <strong className="text-white font-mono">Renzo319</strong> @ <span className="font-mono text-violet-300">ultravox.conecta-bit.com:7560</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setConfig({
-                          ...config,
-                          sip_domain: "ultravox.conecta-bit.com:7560",
-                          sip_username: "Renzo319",
-                        })
-                      }
-                      className="rounded-lg bg-violet-600 px-2.5 py-1 text-[9px] font-bold text-white hover:bg-violet-500 transition-colors"
-                    >
-                      Autocompletar
-                    </button>
+                  {/* Selector de Proveedor SIP */}
+                  <div className="space-y-1.5">
+                    <label className="text-[9px] font-black tracking-widest text-violet-300/70 uppercase">
+                      Proveedor SIP
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                      {[
+                        { id: "conectabit", label: "Conectabit", domain: "ultravox.conecta-bit.com:7560" },
+                        { id: "zadarma", label: "Zadarma", domain: "sip.zadarma.com" },
+                        { id: "zadarma_pbx", label: "Zadarma PBX", domain: "pbx.zadarma.com" },
+                        { id: "custom", label: "Otro / Custom", domain: "" },
+                      ].map((prov) => {
+                        const currentDomain = ((config.sip_domain as string) || "").toLowerCase();
+                        const currentProv = (config.sip_provider as string) || "";
+                        const isActive =
+                          currentProv === prov.id ||
+                          (!currentProv && prov.domain && currentDomain === prov.domain) ||
+                          (!currentProv && prov.id === "conectabit" && !currentDomain);
+                        return (
+                          <button
+                            key={prov.id}
+                            type="button"
+                            onClick={() =>
+                              setConfig({
+                                ...config,
+                                sip_provider: prov.id,
+                                ...(prov.domain ? { sip_domain: prov.domain } : {}),
+                              })
+                            }
+                            className={cn(
+                              "rounded-xl border px-2.5 py-2 text-[10px] font-bold transition-all",
+                              isActive
+                                ? "border-violet-400/60 bg-violet-600/30 text-white shadow-sm"
+                                : "border-white/10 bg-black/30 text-white/50 hover:border-violet-500/30 hover:text-white/80"
+                            )}
+                          >
+                            {prov.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
+
+                  {/* Guía rápida según proveedor seleccionado */}
+                  {((config.sip_domain as string) || "").toLowerCase().includes("zadarma") ||
+                  config.sip_provider === "zadarma" ||
+                  config.sip_provider === "zadarma_pbx" ? (
+                    <div className="space-y-1 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-3 py-2.5 text-[10px] text-emerald-200/90">
+                      <p className="font-bold text-emerald-300">
+                        Configuración Zadarma ({config.sip_provider === "zadarma_pbx" || ((config.sip_domain as string) || "").includes("pbx.") ? "pbx.zadarma.com" : "sip.zadarma.com"})
+                      </p>
+                      <p className="text-[9px] leading-relaxed text-emerald-100/80">
+                        • <strong>Usuario SIP:</strong> Tu ID SIP de 6 dígitos (ej: <code className="font-mono">123456</code> en <em>Ajustes → Conexión SIP</em>) o extensión PBX (ej: <code className="font-mono">12345-100</code>).<br />
+                        • <strong>Contraseña SIP:</strong> La contraseña de tu conexión SIP en Zadarma (asegúrate de no restringir IPs).<br />
+                        • <strong>Caller ID:</strong> Tu número virtual/verificado en Zadarma (ej: <code className="font-mono">+56...</code>) o tu ID SIP.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between rounded-xl border border-violet-500/20 bg-violet-500/10 px-3 py-2">
+                      <span className="text-[10px] text-violet-200">
+                        Preset Conectabit: <strong className="text-white font-mono">Renzo319</strong> @ <span className="font-mono text-violet-300">ultravox.conecta-bit.com:7560</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfig({
+                            ...config,
+                            sip_provider: "conectabit",
+                            sip_domain: "ultravox.conecta-bit.com:7560",
+                            sip_username: "Renzo319",
+                          })
+                        }
+                        className="rounded-lg bg-violet-600 px-2.5 py-1 text-[9px] font-bold text-white hover:bg-violet-500 transition-colors shrink-0"
+                      >
+                        Autocompletar
+                      </button>
+                    </div>
+                  )}
 
                   {/* SIP Domain */}
                   <div className="space-y-1.5">
@@ -1926,11 +1986,17 @@ export function NodeConfigSidebar({ node, tenantId, workflowId, onSave, onClose 
                       id="sip-domain"
                       value={(config.sip_domain as string) || ""}
                       onChange={(e) => setConfig({ ...config, sip_domain: e.target.value.trim() })}
-                      placeholder="ultravox.conecta-bit.com:7560"
+                      placeholder={
+                        config.sip_provider === "zadarma"
+                          ? "sip.zadarma.com"
+                          : config.sip_provider === "zadarma_pbx"
+                            ? "pbx.zadarma.com"
+                            : "ultravox.conecta-bit.com:7560"
+                      }
                       className="h-10 w-full rounded-xl border border-violet-500/20 bg-black/40 px-4 font-mono text-xs text-violet-300 outline-none placeholder:text-white/20 focus:ring-1 focus:ring-violet-500/30"
                     />
                     <p className="px-1 text-[9px] text-white/25 italic">
-                      Por defecto: <code className="text-violet-400">ultravox.conecta-bit.com:7560</code>
+                      Conectabit: <code className="text-violet-400">ultravox.conecta-bit.com:7560</code> · Zadarma: <code className="text-emerald-400">sip.zadarma.com</code>
                     </p>
                   </div>
 
@@ -1944,7 +2010,11 @@ export function NodeConfigSidebar({ node, tenantId, workflowId, onSave, onClose 
                         id="sip-username"
                         value={(config.sip_username as string) || ""}
                         onChange={(e) => setConfig({ ...config, sip_username: e.target.value.trim() })}
-                        placeholder="Renzo319"
+                        placeholder={
+                          ((config.sip_domain as string) || "").includes("zadarma")
+                            ? "123456"
+                            : "Renzo319"
+                        }
                         className="h-10 w-full rounded-xl border border-violet-500/20 bg-black/40 px-4 font-mono text-xs text-violet-300 outline-none placeholder:text-white/20 focus:ring-1 focus:ring-violet-500/30"
                       />
                     </div>
@@ -1976,7 +2046,7 @@ export function NodeConfigSidebar({ node, tenantId, workflowId, onSave, onClose 
                       className="h-10 w-full rounded-xl border border-violet-500/20 bg-black/40 px-4 font-mono text-xs text-violet-300 outline-none placeholder:text-white/20 focus:ring-1 focus:ring-violet-500/30"
                     />
                     <p className="px-1 text-[9px] text-white/25 italic">
-                      Número asignado en tu troncal Conectabit (con código de país, ej: +569…).
+                      Número asignado/verificado en tu proveedor SIP (con código de país, ej: +569…).
                     </p>
                   </div>
 
@@ -2018,7 +2088,7 @@ export function NodeConfigSidebar({ node, tenantId, workflowId, onSave, onClose 
                     </p>
                   </div>
 
-                  {/* ── BOTÓN PROBAR LLAMADA SIP (Ultravox + Conectabit) ── */}
+                  {/* ── BOTÓN PROBAR LLAMADA SIP (Ultravox + Proveedor SIP) ── */}
                   <div className="space-y-3 rounded-2xl border border-violet-500/30 bg-violet-950/20 p-3.5 shadow-lg shadow-violet-950/20">
                     <div className="flex items-center gap-2">
                       <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-500/20">
@@ -2029,7 +2099,7 @@ export function NodeConfigSidebar({ node, tenantId, workflowId, onSave, onClose 
                           Probar Llamada SIP en Vivo
                         </p>
                         <p className="text-[9px] text-white/40">
-                          Dispara una llamada real a tu teléfono vía Ultravox + Conectabit
+                          Dispara una llamada real a tu teléfono vía Ultravox + SIP
                         </p>
                       </div>
                     </div>

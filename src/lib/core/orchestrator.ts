@@ -1463,10 +1463,10 @@ export class Orchestrator {
 
         if (sipEnabled && sipDomain) {
           // Build complete SIP URIs:
-          // to:   sip:+56950715750@compulan.3nx.co
-          // from: sip:+56233857269@compulan.3nx.co
+          // to:   sip:+56950715750@compulan.3nx.co (or @sip.zadarma.com)
+          // from: sip:+56233857269@compulan.3nx.co (or sip:123456@sip.zadarma.com)
           const toSipUri = formatSipUri(toPhone, sipDomain);
-          const fromSipUri = formatSipUri(sipCallerId || toPhone, sipDomain);
+          const fromSipUri = formatSipUri(sipCallerId || sipUsername || toPhone, sipDomain);
 
           console.log(
             `[ORCHESTRATOR] 📞 SIP Outbound → Agent: ${targetAgentId || "INLINE"} | To: ${toSipUri} | From: ${fromSipUri} | User: ${sipUsername}`
